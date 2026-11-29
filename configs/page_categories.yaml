@@ -23,7 +23,23 @@ exclude:
   - "private_viz_configs.py"
   - "resultsaver_paths.py"
 
+pages:
+  private_cir_comparison.py:
+    title: "CIR comparison"
+    url_path: "cir_comparison"
+  private_wiworld_restore.py:
+    title: "Restore WiWorld"
+    url_path: "wiworld_restore"
+
 categories:
+  "Experiments":
+    match: any
+    rules:
+      - type: contains
+        value: "cir_comparison"
+      - type: contains
+        value: "wiworld_restore"
+
   "Coding":
     match: any
     rules:

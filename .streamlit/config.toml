@@ -1,4 +1,9 @@
 [server]
+# Agent sessions can run application actions. Keep this listener on loopback.
+address = "127.0.0.1"
+enableAgentApi = true
+agentSessionTTL = 180
+agentMaxSessions = 4
 maxUploadSize = 250
 # How long a session survives without a websocket. The frontend only remembers
 # its session id inside the live page, so this buys back a *dropped* connection
@@ -20,3 +25,15 @@ toolbarMode = "developer"
 # figure then starves the build thread for minutes. Refcounting + Python's own
 # generational GC still free memory.
 postScriptGC = false
+
+[theme]
+showWidgetBorder = true
+showSidebarBorder = true
+
+[theme.light]
+primaryColor = "#17618d"
+chartCategoricalColors = ["#17618d", "#9b4b10", "#7846a1", "#007768", "#b4233a"]
+
+[theme.dark]
+primaryColor = "#91ccff"
+chartCategoricalColors = ["#91ccff", "#ffb064", "#d3aeff", "#72dbc6", "#ff97a7"]

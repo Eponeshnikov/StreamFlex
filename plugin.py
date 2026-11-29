@@ -1,6 +1,7 @@
 import importlib.util
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from types import ModuleType
@@ -10,6 +11,10 @@ import streamlit as st
 import toml
 from loguru import logger
 from streamlit.errors import StreamlitAPIException
+
+# Plugin stages set process-wide scratch paths and may create a shared loky
+# pool. A fragment rerun must take the same lock as the first full-page run.
+_stage_lock = threading.Lock()
 
 
 def load_sibling(anchor: str, filename: str) -> ModuleType:
@@ -122,7 +127,29 @@ class Plugin:
         return self._version
 
     @st.fragment
-    def run_notification(self, data_manager, widget_manager):
+    def run_notification(
+        self, data_manager, widget_manager, *, manage_resources=False
+    ):
+        if not manage_resources:
+            return self._run_notification(data_manager, widget_manager)
+
+        from utils.gpu import gpu_memory_held_bytes, release_plugin_resources
+
+        if not _stage_lock.acquire(blocking=False):
+            st.info("Another session is running a plugin. Run this stage again when it finishes.")
+            return
+        try:
+            held_before = gpu_memory_held_bytes()
+            try:
+                return self._run_notification(data_manager, widget_manager)
+            finally:
+                release_plugin_resources(self.get_name(), held_before)
+        finally:
+            _stage_lock.release()
+
+    def _run_notification(self, data_manager, widget_manager):
+        from utils.agent_session import is_agent_session
+
         start_time = time.time()
         retry_key = f"{self.get_name()}_retry_count"
 
@@ -138,6 +165,8 @@ class Plugin:
 
         except StreamlitAPIException:
             self.logger.exception(f"Error in {self.get_name()} plugin")
+            if is_agent_session():
+                raise
             if self.rerun_on_err:
                 current_retries = st.session_state[retry_key]
                 if current_retries < self.max_retries:

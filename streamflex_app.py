@@ -16,11 +16,9 @@ from utils import (
     all_cache_dirs,
     all_tmp_dirs,
     get_colored_logs,
-    gpu_memory_held_bytes,
     logger_init,
-    release_gpu_memory,
-    release_worker_pool,
 )
+from utils.agent_session import is_agent_session
 from widget_manager import WidgetManager
 
 
@@ -636,17 +634,14 @@ def load_monitor():
     Note:
     This function relies on the Streamlit (st) and psutil libraries to be imported and available.
     """
-    # CPU Usage
-    cpu_col, mem_col = st.columns(2)
-    with cpu_col:
-        cpu_percent = psutil.cpu_percent()
+    cpu_percent = psutil.cpu_percent()
+    mem_percent = psutil.virtual_memory().percent
+    grid = st.grid(2, min_column_width=150, key="system_resources")
+    with grid.cell():
         st.metric("CPU Usage", f"{cpu_percent}%")
         st.progress(cpu_percent / 100)
 
-    # Memory Usage
-    with mem_col:
-        mem = psutil.virtual_memory()
-        mem_percent = mem.percent
+    with grid.cell():
         st.metric("Memory Usage", f"{mem_percent}%")
         st.progress(mem_percent / 100)
 
@@ -663,6 +658,7 @@ def rerun_ui():
         ["app", "fragment"],
         default="fragment",
         help="Rerun scope for widgets",
+        key="rerun_scope",
     )
     return rerun_default_scope
 
@@ -670,7 +666,7 @@ def rerun_ui():
 @st.fragment
 def rerun_bttn():
     rerun_all = st.button(
-        "Rerun all", type="primary", icon=":material/autorenew:"
+        "Rerun all", type="primary", icon=":material/autorenew:", key="rerun_all"
     )
     if rerun_all:
         st.rerun(scope="app")
@@ -849,8 +845,82 @@ def global_trigger():
         icon="⚡",
         help="Trigger action across all plugins simultaneously",
         on_click=global_trigger_onclick,
+        key="execute_global_trigger",
     ):
         st.toast("Trigger activated system-wide!", icon=":material/flash_on:")
+
+
+def snapshot_management_ui(state_mgr, data_mgr, widget_mgr):
+    st.header("📸 Snapshot Management")
+
+    # Save Snapshot
+    with st.expander("💾 Save Snapshot", expanded=True):
+        snapshot_name = st.text_input("Name your snapshot")
+        if st.button("💾 Save", key="save_btn"):
+            if snapshot_name:
+                try:
+                    selected_plugins = st.session_state.get(
+                        "selected_plugins", []
+                    )
+                    if state_mgr.save_snapshot(
+                        snapshot_name,
+                        data_mgr,
+                        widget_mgr,
+                        selected_plugins,
+                    ):
+                        logger.info(f"Saved snapshot: {snapshot_name}")
+                        st.success(f"✅ Saved: {snapshot_name}")
+                    else:
+                        raise SnapshotError("Snapshot save failed")
+                except Exception as e:
+                    logger.error(f"Save error: {e}")
+                    st.error("❌ Failed to save snapshot")
+            else:
+                st.warning("⚠️ Please enter a snapshot name")
+
+    # Load/Delete Snapshots
+    with st.expander("📂 Manage Snapshots", expanded=True):
+        snapshots = state_mgr.list_snapshots()
+        selected_snapshot = st.selectbox(
+            "Available snapshots", snapshots, key="snap_sel"
+        )
+
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("📂 Load", key="load_btn"):
+                try:
+                    selected_plugins = state_mgr.load_snapshot(
+                        selected_snapshot, data_mgr, widget_mgr
+                    )
+                    if selected_plugins is not None:
+                        st.session_state.selected_plugins = (
+                            selected_plugins
+                        )
+                        logger.info(
+                            f"Loaded snapshot: {selected_snapshot}"
+                        )
+                        st.success(f"✅ Loaded: {selected_snapshot}")
+                        st.rerun()
+                except Exception as e:
+                    logger.error(f"Load error: {e}")
+                    st.error("❌ Failed to load snapshot")
+
+        with col2:
+            if st.button("🗑️ Delete", key="del_btn"):
+                try:
+                    if state_mgr.delete_snapshot(selected_snapshot):
+                        logger.info(
+                            f"Deleted snapshot: {selected_snapshot}"
+                        )
+                        st.success(f"✅ Deleted: {selected_snapshot}")
+                        st.rerun()
+                    else:
+                        raise SnapshotError("Snapshot delete failed")
+                except Exception as e:
+                    logger.error(f"Delete error: {e}")
+                    st.error("❌ Failed to delete snapshot")
+    with st.expander("♻️ Auto-resume", expanded=False):
+        autosave_ui(state_mgr, data_mgr, widget_mgr)
 
 
 def main():
@@ -878,9 +948,12 @@ def main():
         st.error("Failed to initialize application components")
         return
 
+    agent = is_agent_session()
+
     # Before any widget is created: a restored selection is written into the
     # multiselect's session-state key, which only counts ahead of the widget.
-    autoresume_state(state_mgr, data_mgr, widget_mgr)
+    if not agent:
+        autoresume_state(state_mgr, data_mgr, widget_mgr)
 
     # Load plugins with error handling
     with st.spinner("🔌 Loading plugins..."):
@@ -894,82 +967,11 @@ def main():
 
     # Sidebar Section
     with st.sidebar:
-        st.header("📸 Snapshot Management")
-
-        # Save Snapshot
-        with st.expander("💾 Save Snapshot", expanded=True):
-            snapshot_name = st.text_input("Name your snapshot")
-            if st.button("💾 Save", key="save_btn"):
-                if snapshot_name:
-                    try:
-                        selected_plugins = st.session_state.get(
-                            "selected_plugins", []
-                        )
-                        if state_mgr.save_snapshot(
-                            snapshot_name,
-                            data_mgr,
-                            widget_mgr,
-                            selected_plugins,
-                        ):
-                            logger.info(f"Saved snapshot: {snapshot_name}")
-                            st.success(f"✅ Saved: {snapshot_name}")
-                        else:
-                            raise SnapshotError("Snapshot save failed")
-                    except Exception as e:
-                        logger.error(f"Save error: {e}")
-                        st.error("❌ Failed to save snapshot")
-                else:
-                    st.warning("⚠️ Please enter a snapshot name")
-
-        # Load/Delete Snapshots
-        with st.expander("📂 Manage Snapshots", expanded=True):
-            snapshots = state_mgr.list_snapshots()
-            selected_snapshot = st.selectbox(
-                "Available snapshots", snapshots, key="snap_sel"
-            )
-
-            col1, col2 = st.columns(2)
-            with col1:
-                if st.button("📂 Load", key="load_btn"):
-                    try:
-                        selected_plugins = state_mgr.load_snapshot(
-                            selected_snapshot, data_mgr, widget_mgr
-                        )
-                        if selected_plugins is not None:
-                            st.session_state.selected_plugins = (
-                                selected_plugins
-                            )
-                            logger.info(
-                                f"Loaded snapshot: {selected_snapshot}"
-                            )
-                            st.success(f"✅ Loaded: {selected_snapshot}")
-                            st.rerun()
-                    except Exception as e:
-                        logger.error(f"Load error: {e}")
-                        st.error("❌ Failed to load snapshot")
-
-            with col2:
-                if st.button("🗑️ Delete", key="del_btn"):
-                    try:
-                        if state_mgr.delete_snapshot(selected_snapshot):
-                            logger.info(
-                                f"Deleted snapshot: {selected_snapshot}"
-                            )
-                            st.success(f"✅ Deleted: {selected_snapshot}")
-                            st.rerun()
-                        else:
-                            raise SnapshotError("Snapshot delete failed")
-                    except Exception as e:
-                        logger.error(f"Delete error: {e}")
-                        st.error("❌ Failed to delete snapshot")
-        with st.expander("♻️ Auto-resume", expanded=False):
-            autosave_ui(state_mgr, data_mgr, widget_mgr)
-
-        # st.divider()
-        global_trigger()
-        # st.divider()
+        if not agent:
+            snapshot_management_ui(state_mgr, data_mgr, widget_mgr)
+            global_trigger()
+            cache_management_ui()
         toc.placeholder(sidebar=True)
-        cache_management_ui()
         with st.expander(
             "Rerun Control",
             expanded=False,
@@ -996,12 +998,13 @@ def main():
                 with st.container():
                     plugin = plugin_mgr.plugins.get(plugin_name)
                     if plugin:
-                        held_before = gpu_memory_held_bytes()
                         try:
                             toc.header(f"{plugin_name}")
                             if rerun_scope is not None:
                                 plugin.global_rerun_scope = rerun_scope
-                            plugin.run_notification(data_mgr, widget_mgr)
+                            plugin.run_notification(
+                                data_mgr, widget_mgr, manage_resources=True
+                            )
                             logger.info(f"Executed plugin: {plugin_name}")
                         except Exception as e:
                             logger.error(f"Plugin {plugin_name} failed: {e}")
@@ -1015,38 +1018,6 @@ def main():
                                 f"{type(e).__module__}.{type(e).__name__}: {e!r}"
                             )
                             raise
-                        finally:
-                            # Hand the cached VRAM back between stages,
-                            # failure and interruption included. Two things
-                            # hold it after a stage is done: the plugin's own
-                            # allocator (Sionna RT's Dr.Jit pool especially)
-                            # and the idle loky workers, one CUDA context
-                            # each. The next plugin in the chain is the one
-                            # that OOMs on them.
-                            pool = release_worker_pool()
-                            freed = release_gpu_memory()
-                            # Log what is still held, not only what came
-                            # back: Dr.Jit's share reports as zero to torch
-                            # and cannot be freed, so "released 0.00" alone
-                            # never says whether a stage left the card busy.
-                            held = gpu_memory_held_bytes()
-
-                            def _gib(value):
-                                return (
-                                    "unknown"
-                                    if value is None
-                                    else f"{value / 1024**3:.2f} GiB"
-                                )
-
-                            logger.info(
-                                "VRAM {}: {} -> {} held, {:.2f} GiB "
-                                "released{}",
-                                plugin_name,
-                                _gib(held_before),
-                                _gib(held),
-                                freed / 1024**3,
-                                " (worker pool shut down)" if pool else "",
-                            )
             toc.generate()
         elif not selected_plugins:
             st.info(
@@ -1060,7 +1031,10 @@ def main():
     # Placed right after the chain rather than at the end of the script, so
     # the state a long run produced is on disk before the debug console (or
     # anything else below) gets a chance to fail or be interrupted.
+    if agent:
+        return
     autosave_state(state_mgr, data_mgr, widget_mgr)
+
     # Enhanced Debug Section
     with st.sidebar.expander("🔍 Debug Console"):
         st.subheader("📊 System Resources (Beta)")

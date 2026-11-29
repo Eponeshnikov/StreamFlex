@@ -5,8 +5,8 @@ import traceback
 import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
-from sionna.rt import MeshRadioMap, PlanarRadioMap
 
+from utils.palette import signal_colors
 from utils.radiomap import (
     add_mesh_radiomap_to_figure,
     add_planar_radiomap_to_figure,
@@ -95,6 +95,7 @@ def render_sionna_scene_plotly(
     """
     fig = go.Figure()
 
+    colors = signal_colors(st.context.theme.type == "dark")
     path_colors = dict(SIONNA_PATH_COLORS)
     path_widths = {"los": 4}
 
@@ -133,11 +134,13 @@ def render_sionna_scene_plotly(
             if note:
                 fig.add_annotation(
                     text=note, xref="paper", yref="paper", x=0.5, y=0.98, showarrow=False,
-                    font={"color": "#c62828" if info.get("too_heavy") else "#8d6e00"},
+                    font={"color": colors["error" if info.get("too_heavy") else "tx"]},
                 )
 
     if radio_map is not None:
         try:
+            from sionna.rt import MeshRadioMap, PlanarRadioMap
+
             if isinstance(radio_map, PlanarRadioMap):
                 add_planar_radiomap_to_figure(
                     fig,
@@ -182,7 +185,7 @@ def render_sionna_scene_plotly(
                     y=[float(pos[1])],
                     z=[float(pos[2])],
                     mode="markers",
-                    marker={"size": 8, "color": "red", "symbol": "circle"},
+                    marker={"size": 8, "color": colors["tx"], "symbol": "circle"},
                     name=f"TX: {tx_name}",
                     showlegend=show_legend,
                     legendgroup="transmitters",
@@ -204,7 +207,7 @@ def render_sionna_scene_plotly(
                     y=[float(pos[1])],
                     z=[float(pos[2])],
                     mode="markers",
-                    marker={"size": 8, "color": "green", "symbol": "circle"},
+                    marker={"size": 8, "color": colors["rx"], "symbol": "circle"},
                     name=f"RX: {rx_name}",
                     showlegend=show_legend,
                     legendgroup="receivers",

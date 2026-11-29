@@ -1,5 +1,0 @@
-streamlit
-psutil
-loguru
-git
-tomli

@@ -125,6 +125,7 @@ if config and "categories" in config:
     # (e.g. shared configuration) that live under pages/ but are not pages —
     # skip them so they don't show up as nav entries.
     excluded_files = set(config.get("exclude", []))
+    page_options = config.get("pages", {})
     private_pages = None
     local_pages = Path(__file__).resolve().parent / "configs/local_pages.toml"
     if local_pages.is_file():
@@ -156,7 +157,12 @@ if config and "categories" in config:
             )
         ):
             page_path = f"pages/{filename}"
-            page_title = format_title(filename)
+            options = page_options.get(filename, {})
+            page = st.Page(
+                page_path,
+                title=options.get("title", format_title(filename)),
+                url_path=options.get("url_path"),
+            )
 
             matched_category = None
             # Check the file against the rules from the config
@@ -169,11 +175,9 @@ if config and "categories" in config:
 
             # Add the page to the matched category or to "Resources" as a fallback
             if matched_category:
-                pages[matched_category].append(
-                    st.Page(page_path, title=page_title)
-                )
+                pages[matched_category].append(page)
             else:
-                pages["Resources"].append(st.Page(page_path, title=page_title))
+                pages["Resources"].append(page)
 
 # Remove any empty categories before displaying the navigation
 final_pages = {category: pgs for category, pgs in pages.items() if pgs}

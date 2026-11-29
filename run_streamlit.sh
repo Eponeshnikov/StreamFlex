@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Запускает Streamlit-приложение внутри tmux-сессии и подключается к ней.
+# Запускает Streamlit внутри tmux и подключается в интерактивном терминале.
 # Сервер продолжает работать, даже если терминал/VSCode-таск закрыт;
 # при повторном запуске просто переподключается к уже живой сессии.
 #
@@ -8,6 +8,7 @@
 #   ./run_streamlit.sh                 # запустить (или переподключиться)
 #   STREAMFLEX_TMUX_SESSION=foo ./run_streamlit.sh   # своё имя сессии
 #   STREAMFLEX_MEM_MAX=100G ./run_streamlit.sh       # свой лимит памяти
+#   STREAMFLEX_LAN_ADDRESS=... ./run_streamlit.sh    # адрес для браузера, пусто — loopback
 #
 # Streamlit запускается внутри cgroup-scope с жёстким лимитом памяти и
 # без свопа (MemorySwapMax=0): при превышении ядро мгновенно убивает ТОЛЬКО
@@ -19,6 +20,14 @@ SESSION="${STREAMFLEX_TMUX_SESSION:-streamflex}"
 MEM_MAX="${STREAMFLEX_MEM_MAX:-100G}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+if [[ -v STREAMFLEX_LAN_ADDRESS ]]; then
+    LAN_ADDRESS="$STREAMFLEX_LAN_ADDRESS"
+elif [[ -n "$(ip -4 -o addr show to 192.168.11.167/32 2>/dev/null || true)" ]]; then
+    LAN_ADDRESS="192.168.11.167"
+else
+    LAN_ADDRESS=""
+fi
 
 # Dr.Jit (Mitsuba/Sionna) ищет неверсионный libLLVM.so и пути Debian, которых
 # на Fedora нет, поэтому LLVM-бэкенд падает с
@@ -41,9 +50,19 @@ else
             | sort -rn | awk -v cap=$((640 * 1024 * 1024)) '{t += $2; if (t > cap) print $3}' \
             | xargs -r rm -f --
     fi
-    tmux new-session -d -s "$SESSION" -c "$ROOT" \
-        "export XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR'; export DRJIT_LIBLLVM_PATH='${DRJIT_LIBLLVM_PATH:-}'; source '$ROOT/.venv/bin/activate' && exec systemd-run --user --scope --collect -p MemoryMax='$MEM_MAX' -p MemorySwapMax=0 streamlit run '$ROOT/app.py'"
+    if [[ -n "$LAN_ADDRESS" ]]; then
+        COMMAND=("$ROOT/.venv/bin/python" "$ROOT/streamflex_server.py" "$LAN_ADDRESS")
+    else
+        COMMAND=("$ROOT/.venv/bin/streamlit" run "$ROOT/app.py")
+    fi
+    printf -v launch '%q ' env "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" \
+        "DRJIT_LIBLLVM_PATH=${DRJIT_LIBLLVM_PATH:-}" "VIRTUAL_ENV=$ROOT/.venv" \
+        "PATH=$ROOT/.venv/bin:$PATH" systemd-run --user --scope --collect \
+        -p "MemoryMax=$MEM_MAX" -p MemorySwapMax=0 "${COMMAND[@]}"
+    tmux new-session -d -s "$SESSION" -c "$ROOT" "exec $launch"
     echo "Streamlit запущен в tmux-сессии '$SESSION' (лимит памяти $MEM_MAX, без свопа)."
 fi
 
-exec tmux attach -t "$SESSION"
+if [[ -t 0 && -t 1 && "${TERM:-dumb}" != dumb ]]; then
+    exec tmux attach -t "$SESSION"
+fi

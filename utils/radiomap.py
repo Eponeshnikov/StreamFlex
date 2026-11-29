@@ -1,10 +1,8 @@
 """Object colours and radio maps (planar and mesh) on a Plotly figure."""
 
-import drjit as dr
 import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
-from sionna.rt import MeshRadioMap, PlanarRadioMap
 
 
 def get_object_color(obj):
@@ -46,6 +44,8 @@ def radio_map_to_numpy(radio_map, metric, tx_idx, db_scale):
     if tx_idx is not None:
         data = data[tx_idx]
     else:
+        import drjit as dr
+
         data = dr.max(data, axis=0)
 
     data_np = data.numpy()
@@ -85,6 +85,8 @@ def add_planar_radiomap_to_figure(
     """
     Add a planar radiomap to a Plotly figure.
     """
+    from sionna.rt import PlanarRadioMap
+
     if not isinstance(radio_map, PlanarRadioMap):
         raise TypeError("This function only works with PlanarRadioMap")
 
@@ -169,6 +171,8 @@ def add_mesh_radiomap_to_figure(
     """
     Add a mesh-based radiomap to a Plotly figure
     """
+    from sionna.rt import MeshRadioMap
+
     if not isinstance(radio_map, MeshRadioMap):
         raise TypeError("This function only works with MeshRadioMap")
 

@@ -73,6 +73,7 @@
   "output_data/plugins/resultsaver/results_rt_kazan_v4_lod3_realistic_4tow_drive_v1_mseq_nowav_morning_log.parquet": "output_data/plugins/resultsaver/.historical/2026-11-19/results_rt_kazan_v4_lod3_realistic_4tow_drive_v1_mseq_nowav_morning_log.parquet",
   "output_data/plugins/rt_vna/grid_rearrangement_2026_11": "research/indoor/artifacts/runs/grid_rearrangement_2026_11",
   "output_data/plugins/rt_vna_cross/scene_source": "output_data/plugins/rt_vna_cross/archive/current_scene_20261110/scene_source",
+  "sionna-scenes/kazan_center_v2": "sionna-scenes/standalone/kazan/kazan_center_v2",
   "sionna-scenes/kazan_center_v4": "sionna-scenes/standalone/kazan/kazan_center_v4",
   "sionna-scenes/kazan_center_v4_lod3": "sionna-scenes/standalone/kazan/kazan_center_v4_lod3",
   "sionna-scenes/rt_rm36_gscan_1405": "sionna-scenes/measured/indoor/room_1405_gscan",

@@ -18,14 +18,14 @@ the wireless domain lives entirely inside the individual plugins and pages.
 ## Commands
 
 ```bash
-uv sync                       # install all deps (requires `uv`); see pyproject groups below
-streamlit run app.py          # run the app directly
+uv sync --all-groups --all-extras
+uv run --no-sync streamlit run app.py
 ./run_streamlit.sh            # preferred: runs inside tmux + a memory-capped systemd scope
 ./kill_streamlit.sh           # stop it
 ```
 
 - Python **3.12** (`.python-version`). Dependencies are managed by **uv** in
-  `pyproject.toml` — `requirements.txt` is a stale minimal subset, ignore it.
+  `pyproject.toml` and `uv.lock`.
 - `pyproject.toml` splits deps into **per-plugin dependency-groups**
   (`cir-generator`, `opti-receiver`, `signal-channelizer`, …) plus a `dev` group
   holding the heavy analysis stack (xgboost, optuna, shap, polars, torch). Torch

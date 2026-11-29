@@ -4,13 +4,16 @@ import hashlib
 import os
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import cast
 
 import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
 
 from project_paths import resolve_project_path
+from utils.palette import SIONNA_PATH_COLORS as SIONNA_PATH_COLORS  # noqa: PLC0414
 from utils.radiomap import get_object_color
 
 
@@ -139,21 +142,25 @@ def load_scene_file(scene_path: str, merge_shapes: bool = True):
     import mitsuba as mi
     from sionna.rt import load_scene
 
+    # Mitsuba's dynamic bindings expose these call signatures at runtime.
+    file_resolver = cast(Callable[[], mi.FileResolver], mi.file_resolver)
+    set_file_resolver = cast(
+        Callable[[mi.FileResolver], None], mi.set_file_resolver
+    )
     scene_path = str(resolve_project_path(os.path.abspath(scene_path)))
     scene_dir = os.path.dirname(scene_path)
     with _SCENE_LOAD_LOCK:
-        thread = mi.Thread.thread()
-        old = thread.file_resolver()
+        old = file_resolver()
         resolver = mi.FileResolver()
         resolver.clear()
         resolver.append(scene_dir)
         for entry in old:
             resolver.append(str(entry))
-        thread.set_file_resolver(resolver)
+        set_file_resolver(resolver)
         try:
             return load_scene(scene_path, merge_shapes=merge_shapes)
         finally:
-            thread.set_file_resolver(old)
+            set_file_resolver(old)
 
 
 # Coarse mesh categories, by the naming the OSM scene builder writes
@@ -757,17 +764,3 @@ def scene_display_controls(
         help="Legend by radio material; entries toggle the mesh on the plot.",
     )
     return tuple(hidden or ()), bool(legend)
-
-
-#: Sionna's own path palette, exactly
-#: (sionna.rt.constants: LOS/SPECULAR/DIFFUSE/REFRACTION/DIFFRACTION_COLOR).
-#: Module level because the 3D scene view is not the only thing that colours
-#: an interaction type: the ray-analysis charts key off the same table, so a
-#: ray drawn light-blue in the scene is a light-blue bar there too.
-SIONNA_PATH_COLORS = {
-    "los": "rgb(128,128,128)",  # (0.5, 0.5, 0.5)
-    "specular": "rgb(153,153,255)",  # (0.6, 0.6, 1.0)
-    "diffuse": "rgb(153,255,153)",  # (0.6, 1.0, 0.6)
-    "refraction": "rgb(255,153,153)",  # (1.0, 0.6, 0.6)
-    "diffraction": "rgb(153,0,153)",  # (0.6, 0.0, 0.6)
-}

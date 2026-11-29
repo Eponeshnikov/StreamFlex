@@ -1,0 +1,140 @@
+version: 1
+date: "2026-11-30"
+preserve:
+  - category: wiworld
+    reason: Измерения, сырьё реконструкции, ручные привязки и научная история.
+    paths:
+      - datasets/outdoor/wiworld
+      - research/wiworld/artifacts/runs/wiworld_night_20261124/opencode_early_until_midnight/media/archives
+      - research/wiworld/artifacts/work/detail_20261128_1453
+      - research/wiworld/configs
+      - research/wiworld/scenes
+      - research/wiworld/results/0950
+      - research/wiworld/results/detail_20261128
+      - research/wiworld/results/route350_20261128
+      - research/wiworld/results/plane_export_20261128
+      - sionna-scenes/measured/outdoor/wiworld
+      - output_data/plugins/resultsaver/wiworld_3700_rt_native_tdd_20261126_0950_processed.parquet
+  - category: indoor
+    reason: Неизменяемые JSON, сцены, траектории и калибровка сравнения.
+    paths:
+      - datasets/indoor/room_1405
+      - sionna-scenes/measured/indoor
+      - output_data/notes/rt_1405_20261127
+      - output_data/plugins/rt_vna
+      - output_data/plugins/rt_vna_cross
+      - output_data/plugins/resultsaver/g_2.5GHz_gscan.parquet
+  - category: models
+    reason: Booster, порядок 350 признаков, исходная разметка, препроцессинг и разбиение по TX.
+    paths:
+      - output_data/models
+      - output_data/first_component_models
+      - output_data/first_component
+      - output_data/plugins/resultsaver/results_rt_train_cf_sym4_processed.parquet
+      - output_data/plugins/resultsaver/results_rt_train_2_cf_sym4_processed.parquet
+      - output_data/dataset/results_rt_train_cf_mseq_wloff_log_rtw8_full_log_gpu_20261119.parquet
+      - research/keygen/artifacts/runs/rt_weight8_fourway_20261117/full_log_gpu
+  - category: kazan
+    reason: Сценарии v4 и long, геометрия и результаты для Keygen.
+    paths:
+      - output_data/plugins/positions
+      - output_data/plugins/traffic
+      - sionna-scenes/standalone/kazan
+      - snapshots/kazan_v4_lod3_four_towers_drive_mseq.pkl
+      - output_data/processed/results_rt_path_realistic_long_nowav_cf.parquet
+    data_disk_relative_paths:
+      - archive/nvme_cleanup_20261129/output_data/dataset/results_rt_path_realistic_long_nowav_cf.parquet
+  - category: pending_classification
+    reason: Уникальность промежуточных диагностик и личных вложений не установлена.
+    paths:
+      - .tmp/claude-paste
+      - research/wiworld/artifacts/work
+      - research/wiworld/artifacts/runs
+recover:
+  - source_data_disk_relative: archive/sionna-scenes/2026-10-23_before_kul_sharif_spires/kazan_center_v2
+    target: sionna-scenes/standalone/kazan/kazan_center_v2
+    source_kept: true
+    scene_sha256: 1cfd1e286759818bc96c584fb8e05fd3f789af0d56f7805977244412db64d6aa
+    verification: Совпадают все файлы дерева, загружаются 2092 объекта.
+  - source: research/wiworld/scenes/0950.xml
+    target: sionna-scenes/measured/outdoor/wiworld
+    source_kept: true
+    verification: Установщик проверяет SHA и ссылки на меши, загружаются три проверенные сцены.
+migrate:
+  - sources:
+      - Indoor VNA JSON и CFR NPZ
+      - WiWorld HDF5, CFR NPZ и ResultsSaver Parquet
+    target_format: cir-npz-blocks-v1
+    command: python -m pages.cir_comparison.migrate
+    source_kept: true
+    scope: Проверочный перенос выбранных окон, рабочие читатели продолжают использовать исходные файлы.
+quarantine:
+  root: output_data/quarantine/modernization_20261130
+  paths:
+    - path: .cache
+      target_name: legacy_project_cache
+      reason: Многогигабайтные промежуточные трассировки и архивные ответы внешних сервисов не сверены поштучно с опубликованными артефактами.
+      recoverable: true
+    - path: .tmp/grid-rearrangement-2026-11
+      target_name: grid-rearrangement-2026-11
+      reason: Промежуточная геометрия и диагностика перестановки комнаты с неясной уникальностью.
+      recoverable: true
+    - path: .tmp/indoor-experiment-folders-20261127
+      target_name: indoor-experiment-folders-20261127
+      reason: Локальный отчёт о переносе измерений.
+      recoverable: true
+    - path: .tmp/research-check-20261127
+      target_name: research-check-20261127
+      reason: Промежуточные проверки исследовательских результатов.
+      recoverable: true
+    - path: .tmp/symlink-migration-20261127
+      target_name: symlink-migration-20261127
+      reason: Записи предыдущего переноса.
+      recoverable: true
+    - path: .tmp/wall-full-material-bench-c83utlcl
+      target_name: wall-full-material-bench-c83utlcl
+      reason: Промежуточные результаты замера материалов.
+      recoverable: true
+    - path: .tmp/wall-worker-scale-4cvf7lz9
+      target_name: wall-worker-scale-4cvf7lz9
+      reason: Промежуточные результаты замера масштабирования.
+      recoverable: true
+    - path: .tmp/window-bench-h141qd9j
+      target_name: window-bench-h141qd9j
+      reason: Промежуточные результаты замера окон.
+      recoverable: true
+    - path: .tmp/window-resident-bench-ymgkxnkc
+      target_name: window-resident-bench-ymgkxnkc
+      reason: Промежуточные результаты замера памяти.
+      recoverable: true
+  data_disk:
+    path: .cache
+    target: archive/modernization_quarantine_20261130/legacy_cache
+    reason: Результаты исследовательских вызовов из старого кэша.
+    recoverable: true
+delete:
+  - path: requirements.txt
+    reason: Устаревший корневой список из пяти зависимостей. Штатный источник — pyproject.toml с uv.lock.
+    recoverable_from: git
+  - path: .pytest_cache
+    regenerated_by: pytest
+  - path: .ruff_cache
+    regenerated_by: ruff check
+  - path: static/scene3d
+    regenerated_by: utils/scene_three.py
+  - path: datasets/_cache
+    regenerated_by: pages/datasets/tools/player_cache.py и basemap.py
+  - path: output_data/.building_cache
+    regenerated_by: pages/scene_preview/scenes.py
+  - path: .tmp/wiworld-restore-M0SO79
+    regenerated_by: Изолированный тест переноса WiWorld из сохранённых входов.
+  - path_glob: "**/__pycache__"
+    scope: "Только каталоги исходного кода проекта, вне .venv и папок данных"
+    regenerated_by: Python при импорте
+execution:
+  completed: true
+  quarantine_entries: 10
+  quarantine_allocated_bytes: 43529416704
+  deleted_entries: 90
+  deleted_allocated_bytes: 1357168640
+  fresh_start: "127.0.0.1:8501, tmux streamflex, systemd user scope"

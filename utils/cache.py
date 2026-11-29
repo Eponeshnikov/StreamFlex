@@ -3,10 +3,19 @@
 import hashlib
 import os
 import pickle
+import tempfile
 
 import streamlit as st
 
 from utils.storage import resolve_cache_dir
+
+
+class _DigestWriter:
+    def __init__(self, digest):
+        self._digest = digest
+
+    def write(self, data):
+        self._digest.update(data)
 
 
 def generate_cache_filename(cache_dir, func, *args, **kwargs):
@@ -32,8 +41,10 @@ def generate_cache_filename(cache_dir, func, *args, **kwargs):
     str: A unique cache filename based on the function name, arguments, and keyword arguments.
     """
     combined_data = (func.__name__, args, kwargs)
-    serialized_data = pickle.dumps(combined_data)
-    hash_object = hashlib.sha256(serialized_data)
+    hash_object = hashlib.sha256()
+    # Keep the existing cache identity without allocating a second array-sized
+    # buffer to hold the complete pickle before hashing it.
+    pickle.Pickler(_DigestWriter(hash_object)).dump(combined_data)
     filename = f"{func.__name__}^" + hash_object.hexdigest() + ".pickle"
     return os.path.join(cache_dir, filename)
 
@@ -109,10 +120,15 @@ def cache_result(reset=False, cache_dir=None):
                 except (OSError, pickle.PickleError, EOFError):
                     pass
             result = func(*args, **kwargs)
-            cached_data = result
             os.makedirs(folder, exist_ok=True)
-            with open(cache_file, "wb") as file:
-                pickle.dump(cached_data, file)
+            fd, temporary = tempfile.mkstemp(prefix=".cache-", dir=folder)
+            try:
+                with os.fdopen(fd, "wb") as file:
+                    pickle.dump(result, file)
+                os.replace(temporary, cache_file)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
 
             return result
 

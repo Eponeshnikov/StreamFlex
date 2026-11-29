@@ -190,9 +190,12 @@ other_docs
 test*
 # Keep the offline-keygen regression suite reviewable even though legacy
 # top-level test artifacts remain ignored by the broad rule above.
-!tests/
-tests/*
+!/tests/
+/tests/*
 tests/test_offline_keygen.py
+!tests/test_runtime_resources.py
+!tests/test_session_guard_reattach.py
+!tests/test_streamflex_server.py
 
 # Local documentation drafts.
 /docs/drafts/

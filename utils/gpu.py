@@ -197,6 +197,25 @@ def gpu_memory_held_bytes():
     return 0
 
 
+def release_plugin_resources(plugin_name: str, held_before: int | None) -> None:
+    """Release the plugin's idle loky pool and log remaining process VRAM."""
+    pool = release_worker_pool()
+    freed = release_gpu_memory()
+    held = gpu_memory_held_bytes()
+
+    def gib(value):
+        return "unknown" if value is None else f"{value / 2**30:.2f} GiB"
+
+    logger.info(
+        "VRAM {}: {} -> {} held, {:.2f} GiB released{}",
+        plugin_name,
+        gib(held_before),
+        gib(held),
+        freed / 2**30,
+        " (worker pool shut down)" if pool else "",
+    )
+
+
 GPU_JOB_CACHE_ENTRIES = 4
 
 
@@ -205,15 +224,14 @@ def _gpu_job_store():
     """Results of work sent to a child process, shared per server.
 
     Same shape as ``_scene_mesh_store``: a plain dict under a lock, with the
-    cache decorator only making it a singleton. The executor itself is
-    loky's — the two heavy plugins already drive it under Streamlit, and it
-    solves the spawn/``__main__`` problem that bare
-    ``multiprocessing`` would re-run the page over.
+    cache decorator only making it a singleton. Its loky executor is
+    dedicated so releasing a preview cannot shut down a plugin's pool.
     """
     return {
         "done": OrderedDict(),
         "running": {},
         "warm": set(),
+        "executor": None,
         "lock": threading.Lock(),
     }
 
@@ -262,41 +280,62 @@ def submit_gpu_job(
     plugin loaded through ``importlib`` under a synthetic name, and not in a
     closure.
     """
-    from joblib.externals.loky import get_reusable_executor
+    from joblib.externals.loky import ProcessPoolExecutor
 
     store = _gpu_job_store()
+    submitted = False
     with store["lock"]:
-        if key in store["done"]:
+        pending = store["done"].get(key)
+        if pending is not None:
             store["done"].move_to_end(key)
-            return store["done"][key]
-        pending = store["running"].get(key)
+        else:
+            pending = store["running"].get(key)
         if pending is None:
-            pending = get_reusable_executor(max_workers=1).submit(
-                fn, *args, **kwargs
-            )
+            if store["executor"] is None:
+                store["executor"] = ProcessPoolExecutor(max_workers=1)
+            pending = store["executor"].submit(fn, *args, **kwargs)
             store["running"][key] = pending
-        if background and not pending.done():
-            return None
+            if warm_group is not None:
+                store["warm"].add(warm_group)
+            submitted = True
+
+    if submitted:
+        pending.add_done_callback(
+            lambda future: _finish_gpu_job(store, key, future, warm_group)
+        )
+    if background and not pending.done():
+        return None
 
     try:
-        result = pending.result()
+        return pending.result()
     except Exception:
         # Drop the failed job so the next rerun retries instead of
         # re-raising the same stale future forever.
         with store["lock"]:
-            store["running"].pop(key, None)
+            if store["done"].get(key) is pending:
+                del store["done"][key]
+            if store["running"].get(key) is pending:
+                del store["running"][key]
+            if warm_group is not None:
+                store["warm"].discard(warm_group)
         _reclaim_idle_gpu_worker(store)
         raise
 
+
+def _finish_gpu_job(store, key, future, warm_group):
+    # Background results have the same size limit even if their original
+    # page disappeared without collecting them.
     with store["lock"]:
-        store["running"].pop(key, None)
-        store["done"][key] = result
-        while len(store["done"]) > GPU_JOB_CACHE_ENTRIES:
-            store["done"].popitem(last=False)
-        if warm_group is not None:
-            store["warm"].add(warm_group)
+        if store["running"].get(key) is future:
+            del store["running"][key]
+            store["done"][key] = future
+            if warm_group is not None and (
+                future.cancelled() or future.exception() is not None
+            ):
+                store["warm"].discard(warm_group)
+            while len(store["done"]) > GPU_JOB_CACHE_ENTRIES:
+                store["done"].popitem(last=False)
     _reclaim_idle_gpu_worker(store)
-    return result
 
 
 #: VRAM one solver child holds once it has a scene and has solved once:
@@ -746,6 +785,14 @@ def _reclaim_idle_gpu_worker(store):
     would throw away the scene that claim exists to keep loaded.
     """
     with store["lock"]:
-        if store["running"] or store["warm"]:
+        if store["warm"] or any(
+            not pending.done() for pending in store["running"].values()
+        ):
             return False
-    return release_worker_pool()
+        executor = store["executor"]
+        store["executor"] = None
+    if executor is None:
+        return False
+    # A completed async job can trigger this on loky's management thread.
+    executor.shutdown(wait=False)
+    return True

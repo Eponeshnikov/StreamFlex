@@ -36,10 +36,10 @@ done
 # Собираем PID-ы процессов streamlit.
 if [[ -n "$PORT" ]]; then
     # Процессы, слушающие конкретный порт.
-    PIDS=$(lsof -ti "tcp:${PORT}" 2>/dev/null || true)
+    PIDS=$(lsof -ti "tcp:${PORT}" -sTCP:LISTEN 2>/dev/null || true)
 else
     # Все процессы streamlit (исключая сам этот скрипт и grep).
-    PIDS=$(pgrep -f '[s]treamlit run' 2>/dev/null || true)
+    PIDS=$(pgrep -f '[s]treamlit run|[s]treamflex_server[.]py' 2>/dev/null || true)
 fi
 
 if [[ -z "$PIDS" ]]; then
