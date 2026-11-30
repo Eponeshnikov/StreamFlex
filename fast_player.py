@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import zlib
 from collections.abc import Iterable, Sequence
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import plotly.graph_objects as go
@@ -165,6 +166,7 @@ def render(
     prefix: str = "Time step ",
     start: int = 0,
     on_progress=None,
+    follow_theme: bool = True,
 ) -> str:
     """HTML of a player over ``frames`` on top of ``base_fig``.
 
@@ -198,7 +200,7 @@ def render(
     # line later, which is what made tens of thousands of frames take
     # minutes; building the base dict directly removes that duplicate.
     base = {
-        "data": [trace.to_plotly_json() for trace in base_fig.data],
+        "data": [trace.to_plotly_json() for trace in cast(tuple[Any, ...], base_fig.data)],
         "layout": base_fig.layout.to_plotly_json(),
     }
     # ``Figure.to_json`` embeds every frame as well; the player ships them
@@ -224,7 +226,8 @@ def render(
     ]
     if menus:
         layout["updatemenus"] = menus
-    layout["template"] = None
+    if follow_theme:
+        layout["template"] = None
     layout["uirevision"] = "keep"  # zoom / 3D camera survive the redraws
     # Dragging pans the map by default; the wheel still zooms and the
     # modebar keeps box zoom.  A route panel is more often panned than
@@ -233,12 +236,18 @@ def render(
     layout.setdefault("dragmode", "pan")
     if height:
         layout["height"] = height
+    meta = layout.get("meta")
+    frame_ms = meta.get("frame_ms") if isinstance(meta, dict) else None
+    if not isinstance(frame_ms, (int, float)) or not math.isfinite(frame_ms) or frame_ms <= 0:
+        frame_ms = None
     payload = {
         "base": base,
         "labels": [str(x) for x in labels],
         "prefix": prefix,
         "start": int(start),
         "standalone": standalone,
+        "frame_ms": frame_ms,
+        "follow_theme": follow_theme,
         "frames": base64.b64encode(
             zlib.compress(json.dumps(packed).encode(), 6)
         ).decode(),
@@ -258,10 +267,11 @@ def from_figure(
     key: str = "fastplayer",
     height: int | None = None,
     on_progress=None,
+    follow_theme: bool = True,
 ) -> str:
     """Any Plotly figure with ``frames`` (and the slider of
     ``utils.add_plotly_frame_slider``) as a fast player — the same frames."""
-    layout = fig.layout
+    layout = cast(Any, fig.layout)
     labels, prefix = [], "Frame "
     if layout.sliders:
         slider = layout.sliders[0]
@@ -297,6 +307,7 @@ def from_figure(
         height=height or (int(layout.height) if layout.height else None),
         prefix=prefix,
         on_progress=on_progress,
+        follow_theme=follow_theme,
     )
 
 
@@ -361,6 +372,24 @@ function merge(dst, src) {
   }
 }
 const data = resolve(P.base.data), layout = resolve(P.base.layout);
+const isScatterGl = (trace) => trace.type === "scattergl";
+const usesScatterGl = data.some(isScatterGl) || frames.some((frame) => frame.d.some(isScatterGl));
+function supportsWebGl() {
+  try {
+    const context = document.createElement("canvas").getContext("webgl");
+    if (!context) return false;
+    context.getExtension("WEBGL_lose_context")?.loseContext();
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+const useSvg = usesScatterGl && !supportsWebGl();
+function fallbackTrace(trace) {
+  if (useSvg && trace.type === "scattergl") trace.type = "scatter";
+  return trace;
+}
+data.forEach(fallbackTrace);
 layout.datarevision = 0;
 document.getElementById("load").remove();
 gd.style.display = ""; document.getElementById("bar").style.display = "";
@@ -371,6 +400,7 @@ await Plotly.newPlot(gd, data, layout, {responsive: true, displaylogo: false,
 
 // ---- theme ----
 const AXES = Object.keys(layout).filter(k => /^[xy]axis\d*$/.test(k));
+const SCENES = Object.keys(layout).filter(k => /^scene\d*$/.test(k));
 function rgb(s) { const m = (s || "").match(/rgba?\(([^)]+)\)/); if (!m) return null;
   const p = m[1].split(",").map(Number); return p.length >= 3 && (p.length < 4 || p[3] > 0) ? p : null; }
 const lum = c => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
@@ -402,10 +432,21 @@ function applyTheme(force) {
   for (const ax of AXES) { up[ax + ".gridcolor"] = a(light ? 0.13 : 0.14);
     up[ax + ".zerolinecolor"] = a(light ? 0.3 : 0.28); up[ax + ".linecolor"] = a(0.3);
     up[ax + ".color"] = c.fg; }
+  for (const scene of SCENES) {
+    up[scene + ".bgcolor"] = c.bg;
+    for (const axis of ["xaxis", "yaxis", "zaxis"]) {
+      const path = scene + "." + axis;
+      up[path + ".backgroundcolor"] = c.bg;
+      up[path + ".gridcolor"] = a(0.2);
+      up[path + ".color"] = c.fg;
+    }
+  }
   for (const ann of (layout.annotations || [])) { ann.font = Object.assign(ann.font || {}, {color: c.fg}); }
   Plotly.relayout(gd, up);
 }
-if (P.standalone) {
+if (!P.follow_theme) {
+  // Explicit Plotly style selected by the caller.
+} else if (P.standalone) {
   const b = document.getElementById("theme"); b.style.display = "";
   b.onclick = () => { forced = (lum(rgb(getComputedStyle(document.body).backgroundColor) || [0,0,0]) > 0.5) ? "dark" : "light"; applyTheme(true); };
   window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme(true));
@@ -416,7 +457,7 @@ if (P.standalone) {
   } catch (e) {}
   setInterval(() => applyTheme(false), 700);
 }
-applyTheme(true);
+if (P.follow_theme) applyTheme(true);
 
 // ---- player ----
 const pos = document.getElementById("pos"), lbl = document.getElementById("lbl");
@@ -425,7 +466,7 @@ let cur = -1, pending = null;
 function show(i) {
   const fr = frames[i];
   const tr = fr.t || fr.d.map((_, j) => j);
-  tr.forEach((t, j) => { if (gd.data[t]) merge(gd.data[t], resolve(fr.d[j])); });
+  tr.forEach((t, j) => { if (gd.data[t]) merge(gd.data[t], fallbackTrace(resolve(fr.d[j]))); });
   const patch = resolve(fr.l);
   if (typeof patch.title === "string") patch.title = {text: patch.title};
   if (patch.title && typeof gd.layout.title === "string") gd.layout.title = {text: gd.layout.title};
@@ -441,11 +482,44 @@ pos.addEventListener("input", () => go(+pos.value));
 document.getElementById("prev").onclick = () => go(cur - 1);
 document.getElementById("next").onclick = () => go(cur + 1);
 document.addEventListener("keydown", e => { if (e.key === "ArrowLeft") go(cur - 1); if (e.key === "ArrowRight") go(cur + 1); });
-let timer = null; const play = document.getElementById("play");
-play.onclick = () => { if (timer) { clearInterval(timer); timer = null; play.textContent = "Play"; return; }
-  play.textContent = "Pause"; timer = setInterval(() => {
-    if (cur >= frames.length - 1) { clearInterval(timer); timer = null; play.textContent = "Play"; return; }
-    go(cur + +document.getElementById("speed").value); }, 80); };
+let timer = null, lastTick = 0;
+const play = document.getElementById("play"), speed = document.getElementById("speed");
+if (P.frame_ms !== null) {
+  speed.title = "Playback speed (×1 is scenario time)";
+  speed.replaceChildren(...[0.25, 0.5, 1, 2, 4].map((rate) =>
+    new Option("×" + rate, rate, rate === 1, rate === 1)));
+}
+function stop() {
+  if (P.frame_ms === null) clearInterval(timer); else cancelAnimationFrame(timer);
+  timer = null;
+  play.textContent = "Play";
+}
+function playTimed(now) {
+  if (cur >= frames.length - 1) { stop(); return; }
+  const interval = P.frame_ms / Number(speed.value);
+  const n = Math.floor((now - lastTick) / interval);
+  if (n > 0) {
+    lastTick += n * interval;
+    const next = Math.min(cur + n, frames.length - 1);
+    pos.value = next;
+    show(next);
+  }
+  timer = requestAnimationFrame(playTimed);
+}
+play.onclick = () => {
+  if (timer !== null) { stop(); return; }
+  if (cur >= frames.length - 1) { show(0); pos.value = 0; }
+  play.textContent = "Pause";
+  if (P.frame_ms !== null) {
+    lastTick = performance.now();
+    timer = requestAnimationFrame(playTimed);
+  } else {
+    timer = setInterval(() => {
+      if (cur >= frames.length - 1) { stop(); return; }
+      go(cur + Number(speed.value));
+    }, 80);
+  }
+};
 show(Math.min(P.start, frames.length - 1)); pos.value = cur;
 window.__player = {show, n: frames.length, ms(i) { const t = performance.now(); show(i); return performance.now() - t; }};
 })();

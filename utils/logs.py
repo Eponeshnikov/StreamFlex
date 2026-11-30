@@ -2,8 +2,16 @@
 
 import os
 import sys
+from datetime import datetime
+from html import escape
+from pathlib import Path
+from threading import RLock
 
 from loguru import logger
+
+_LOCK = RLock()
+_LOG_DIR: Path | None = None
+_FILE_SINK: int | None = None
 
 
 def calculate_eta(total_work, completed_work, time_elapsed) -> float | str:
@@ -78,10 +86,21 @@ def get_colored_logs(lines=100, log_dir="logs"):
 
         latest_file = max(log_files, key=os.path.getmtime)
 
-        with open(latest_file, "r", encoding="utf-8") as f:
-            content = f.readlines()[-lines:]
+        with open(latest_file, "rb") as f:
+            pos = f.seek(0, os.SEEK_END)
+            chunks = []
+            found = 0
+            while pos and found <= lines:
+                end = pos
+                pos = max(0, pos - 8192)
+                f.seek(pos)
+                chunk = f.read(end - pos)
+                chunks.append(chunk)
+                found += chunk.count(b"\n")
+            content = b"".join(reversed(chunks)).decode("utf-8", errors="replace").splitlines(keepends=True)[-lines:]
             colored_lines = []
             for line in content:
+                line = escape(line)
                 # Add color based on log level
                 if "ERROR" in line:
                     colored_lines.append(
@@ -127,24 +146,42 @@ def logger_init(log_dir="logs"):
     --------
     None
     """
-    # Create logs directory if not exists
-    os.makedirs(log_dir, exist_ok=True)
+    global _LOG_DIR, _FILE_SINK
+    directory = Path(log_dir).resolve()
+    with _LOCK:
+        if _LOG_DIR == directory and _FILE_SINK is not None:
+            return
+        directory.mkdir(parents=True, exist_ok=True)
+        logger.remove()
+        _FILE_SINK = _add_log_file(directory)
+        _LOG_DIR = directory
+        logger.add(sys.stderr, level="DEBUG", colorize=True)
 
-    logger.remove()
 
-    # Configure file logging
-    logger.add(
-        f"{log_dir}"
-        + "/{time:YYYY-MM-DD}.log",  # Now in logs folder with date pattern
-        rotation="00:00",
-        retention="1 week",
-        level="DEBUG",
-        enqueue=True,
-        compression="zip",  # Optional: compress rotated files
+def _add_log_file(directory: Path) -> int:
+    return logger.add(
+        str(directory / "{time:YYYY-MM-DD}.log"),
+        rotation="00:00", retention="1 week", level="DEBUG", enqueue=True,
+        compression="zip",
     )
 
-    logger.add(
-        sys.stderr,
-        level="DEBUG",
-        colorize=True,
-    )
+
+def archive_current_log() -> Path | None:
+    """Archive the active log after closing its sink, then reopen logging."""
+    global _FILE_SINK
+    with _LOCK:
+        if _LOG_DIR is None or _FILE_SINK is None:
+            return None
+        now = datetime.now().astimezone()
+        path = _LOG_DIR / now.strftime("%Y-%m-%d.log")
+        if not path.is_file():
+            return None
+        saved = _LOG_DIR / "archive" / now.strftime("%Y-%m-%d_%H%M%S_%f.log")
+        saved.parent.mkdir(exist_ok=True)
+        logger.remove(_FILE_SINK)
+        _FILE_SINK = None
+        try:
+            path.rename(saved)
+        finally:
+            _FILE_SINK = _add_log_file(_LOG_DIR)
+        return saved

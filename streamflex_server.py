@@ -1,6 +1,7 @@
 """Serve one Streamlit runtime on loopback and the selected LAN address."""
 
 import argparse
+import re
 import socket
 from contextlib import ExitStack
 from ipaddress import IPv4Address
@@ -10,6 +11,8 @@ import streamlit as st
 import uvicorn
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+from project_paths import data_path_candidates
 
 LOOPBACK = "127.0.0.1"
 
@@ -35,6 +38,12 @@ def restrict_agent_api(app: ASGIApp, base_url: str) -> ASGIApp:
 
 
 def serve(lan_address: IPv4Address) -> None:
+    from utils.workers import sweep_orphaned_process_dirs
+
+    sweep_orphaned_process_dirs(
+        data_path_candidates("output_data/first_component"),
+        re.compile(r".+\.pkl\.store\.tmp(?P<pid>[1-9][0-9]*)"),
+    )
     port = int(st.get_option("server.port"))
     script = Path(__file__).resolve().with_name("app.py")
     app = restrict_agent_api(st.App(script), st.get_option("server.baseUrlPath"))

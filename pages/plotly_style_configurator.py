@@ -8,6 +8,7 @@ import plotly.express as px
 import streamlit as st
 
 from utils import file_input, unflatten_dict
+from utils.charts import plotly_chart
 
 # --- CONSTANTS & DEFAULTS ---
 FONTS = [
@@ -1069,7 +1070,7 @@ with col2:
                 "scale": st.session_state.export_scale_selector,
             },
         }
-    st.plotly_chart(
+    plotly_chart(
         fig_to_display,
         width="stretch",
         theme=st.session_state.chart_theme_selector,

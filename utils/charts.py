@@ -91,7 +91,7 @@ def _custom_plotly_chart_fragment(
     # --- RENDER LOGIC ---
     # If custom mode is OFF, display a standard chart
     if not st.session_state[custom_mode_key]:
-        st.plotly_chart(
+        plotly_chart(
             fig,
             width=width,
             theme="streamlit",  # Use streamlit's default theme
@@ -111,7 +111,7 @@ def _custom_plotly_chart_fragment(
             st.info(
                 "To use custom styles, please create a theme using a generator app and save it as a .json file in that folder."
             )
-            st.plotly_chart(fig, width=width)
+            plotly_chart(fig, width=width, key=f"{key}_unstyled_chart")
             return
 
         # Create UI for selecting config and chart options
@@ -241,7 +241,7 @@ def _custom_plotly_chart_fragment(
         )
 
         with st.container(border=st.session_state[show_border_key]):
-            st.plotly_chart(
+            plotly_chart(
                 fig_to_render,
                 width=width,
                 config=chart_config,
@@ -397,7 +397,10 @@ def plotly_chart(fig, *, key=None, height=None, **kwargs):
     import fast_player
 
     plot_h = int(height or fig.layout.height or 600)
-    html = fast_player.from_figure(fig, key=str(key or "fastplayer"), height=plot_h)
+    html = fast_player.from_figure(
+        fig, key=str(key or "fastplayer"), height=plot_h,
+        follow_theme=kwargs.get("theme", "streamlit") == "streamlit",
+    )
     return st.iframe(html, height=plot_h + 60)
 
 
@@ -409,7 +412,7 @@ def plotly_animation_html(fig, *, key="fastplayer") -> str:
 
 
 def add_plotly_frame_slider(
-    fig, labels, *, prefix="Time step: ", redraw=False
+    fig, labels, *, prefix="Time step: ", redraw=False, frame_ms: float = 120.0
 ):
     """Attach browser-side frame scrubbing and play/pause controls.
 
@@ -421,7 +424,7 @@ def add_plotly_frame_slider(
     moves. Pass ``redraw=True`` for those.
     """
     frame_options = {"duration": 0, "redraw": bool(redraw)}
-    play_options = {"duration": 120, "redraw": bool(redraw)}
+    play_options = {"duration": max(1, round(frame_ms)), "redraw": bool(redraw)}
     steps = [
         {
             "method": "animate",

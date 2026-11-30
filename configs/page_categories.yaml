@@ -12,6 +12,7 @@
 exclude:
   - "cir_correlation_trajectory.py"
   - "component_visibility.py"
+  - "delay_noise.py"
   - "delta_tau_correlation.py"
   - "dynamic_scenario.py"
   - "eve_trajectory.py"
@@ -27,9 +28,34 @@ pages:
   private_cir_comparison.py:
     title: "CIR comparison"
     url_path: "cir_comparison"
+    icon: ":material/stacked_line_chart:"
   private_wiworld_restore.py:
     title: "Restore WiWorld"
     url_path: "wiworld_restore"
+    icon: ":material/folder_open:"
+  private_cir_correlation.py: {title: "CIR Correlation", icon: ":material/scatter_plot:"}
+  private_cir_dataset_explorer.py: {title: "CIR Dataset Explorer", icon: ":material/dataset:"}
+  private_cir_ray_analysis.py: {title: "CIR Ray Analysis", icon: ":material/timeline:"}
+  private_cir_room_1405_rt_vs_vna.py: {title: "Room 1405 RT vs VNA", icon: ":material/compare_arrows:"}
+  private_feature_peak_importance.py: {title: "Feature Peak Importance", icon: ":material/bar_chart:"}
+  private_first_component_dataset.py: {title: "First Component Dataset", icon: ":material/dataset:"}
+  private_first_component_model_train.py: {title: "First Component Model Train", icon: ":material/model_training:"}
+  private_key_generation.py: {title: "Key Generation", icon: ":material/key:"}
+  private_material_editor.py: {title: "Material Editor", icon: ":material/layers:"}
+  private_offline_keygen.py: {title: "Offline Keygen", icon: ":material/key:"}
+  private_offline_keygen_v2.py: {title: "Offline Keygen v2", icon: ":material/key:"}
+  private_osm_scene_builder.py: {title: "OSM Scene Builder", icon: ":material/map:"}
+  private_peak_dataset_merge.py: {title: "Peak Dataset Merge", icon: ":material/merge_type:"}
+  private_peak_dataset_preparation.py: {title: "Peak Dataset Preparation", icon: ":material/dataset:"}
+  private_peak_global_analysis.py: {title: "Peak Global Analysis", icon: ":material/monitoring:"}
+  private_peak_model_train.py: {title: "Peak Model Train", icon: ":material/model_training:"}
+  private_peaks_processing.py: {title: "Peaks Processing", icon: ":material/filter_alt:"}
+  private_peaks_visualizer.py: {title: "Peaks Visualizer", icon: ":material/show_chart:"}
+  private_position_selector.py: {title: "Position Selector", icon: ":material/my_location:"}
+  private_scene_preview_2.py: {title: "Scene Preview 2", icon: ":material/view_in_ar:"}
+  csv_plot_editor.py: {title: "CSV Plot Editor", icon: ":material/table_chart:"}
+  ldpc_sionna_demo.py: {title: "LDPC Sionna Demo", icon: ":material/memory:"}
+  plotly_style_configurator.py: {title: "Plotly Style Configurator", icon: ":material/palette:"}
 
 categories:
   "Experiments":

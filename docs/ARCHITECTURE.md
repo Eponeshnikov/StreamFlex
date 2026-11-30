@@ -112,9 +112,11 @@ a trajectory run. `streamflex_app.autoresume_state` loads them into a fresh
 session *before the first widget is created*, since the restored plugin
 selection is written straight into the multiselect's session-state key. Both
 names start with `_`, which is what keeps them out of `list_snapshots` and the
-manual picker. Writes go through `_write_pickle` (temp file + `os.replace`):
-the autosave overwrites the same two names forever, and one of those writes
-will eventually be interrupted.
+manual picker. Writes use a unique temporary file and an atomic rename.
+Snapshot metadata records the format version and Core revision. New writes
+are capped at 1 GiB. When a full autosave exceeds the cap, the settings save
+and the previous data snapshot remains available. Restoring an existing
+snapshot checks the live memory budget before reading its payload.
 
 `utils/` is a large shared toolbox used by both plugins and pages — a package
 (`config_display`, `files`, `charts`, `logs`, `cache`, `storage`, `radiomap`,

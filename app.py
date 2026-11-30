@@ -1,10 +1,10 @@
 import os
 import tomllib
-from pathlib import Path
 
 import streamlit as st
 import yaml  # Required to parse the config file
 
+from project_paths import PROJECT
 from session_guard import install_session_guards
 from utils import (
     configure_joblib_temp_folder,
@@ -12,6 +12,9 @@ from utils import (
     release_scene_memory,
     sweep_orphaned_joblib_folders,
 )
+from utils.memmap_scratch import PRIVATE_MEMMAP_DIR
+from utils.storage import all_tmp_dirs
+from utils.workers import sweep_orphaned_process_dirs
 
 PUBLIC_PAGES = {"csv_plot_editor.py", "plotly_style_configurator.py"}
 
@@ -37,6 +40,17 @@ if _swept:
     )
 
 
+@st.cache_resource(ttl="10m", show_spinner=False)
+def _sweep_worker_scratch():
+    removed = sweep_orphaned_process_dirs(all_tmp_dirs(), PRIVATE_MEMMAP_DIR)
+    if removed:
+        logger.info("Reclaimed {} private scratch directories from dead workers", removed)
+    return removed
+
+
+_sweep_worker_scratch()
+
+
 # --- Helper Function for Formatting Titles ---
 def format_title(filename):
     """
@@ -57,7 +71,7 @@ def format_title(filename):
 def load_config(path="configs/page_categories.yaml"):
     """Loads the category configuration from a YAML file."""
     try:
-        with open(path, "r") as f:
+        with open(PROJECT / path, "r", encoding="utf-8") as f:
             return yaml.safe_load(f)
     except FileNotFoundError:
         st.error(
@@ -102,7 +116,7 @@ config = load_config()
 # Initialize the pages dictionary with a static "App" page
 pages = {
     "App": [
-        st.Page("streamflex_app.py", title="Streamflex"),
+        st.Page("streamflex_app.py", title="StreamFlex", icon=":material/hub:"),
     ],
 }
 
@@ -114,7 +128,7 @@ if config and "categories" in config:
 
     # Get the list of files from the 'pages' directory
     try:
-        files_in_pages = os.listdir("pages")
+        files_in_pages = os.listdir(PROJECT / "pages")
     except FileNotFoundError:
         st.error(
             "The 'pages' directory was not found. Please ensure it exists."
@@ -126,8 +140,8 @@ if config and "categories" in config:
     # skip them so they don't show up as nav entries.
     excluded_files = set(config.get("exclude", []))
     page_options = config.get("pages", {})
-    private_pages = None
-    local_pages = Path(__file__).resolve().parent / "configs/local_pages.toml"
+    private_pages = {name for name in page_options if name.startswith("private_")}
+    local_pages = PROJECT / "configs/local_pages.toml"
     if local_pages.is_file():
         private_pages = set()
         try:
@@ -151,7 +165,7 @@ if config and "categories" in config:
             and not filename.endswith("_worker.py")
             and filename not in excluded_files
             and (
-                private_pages is None
+                not filename.startswith("private_")
                 or filename in PUBLIC_PAGES
                 or filename in private_pages
             )
@@ -161,6 +175,7 @@ if config and "categories" in config:
             page = st.Page(
                 page_path,
                 title=options.get("title", format_title(filename)),
+                icon=options.get("icon"),
                 url_path=options.get("url_path"),
             )
 

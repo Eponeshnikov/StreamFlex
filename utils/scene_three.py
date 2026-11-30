@@ -147,19 +147,12 @@ def _rgb(color, default=(0.6, 0.6, 0.6)) -> tuple[float, float, float]:
 
 
 def _fingerprint(*arrays) -> str:
-    """Cheap identity of big arrays: shapes plus 4096 evenly spaced values.
-
-    Hashing a 200 MB city on every rerun would cost half a second; a sample
-    of each array tells two geometries apart just as well in practice.
-    """
-    h = hashlib.sha1()
+    """Content address the full geometry or animation without copying its bytes."""
+    h = hashlib.sha256()
     for a in arrays:
         a = np.ascontiguousarray(a)
         h.update(str((a.dtype, a.shape)).encode())
-        flat = a.reshape(-1)
-        if flat.size:
-            take = np.linspace(0, flat.size - 1, min(flat.size, 4096)).astype(np.int64)
-            h.update(flat[take].tobytes())
+        h.update(memoryview(a.reshape(-1)).cast("B"))
     return h.hexdigest()[:24]
 
 
@@ -333,7 +326,7 @@ def _xyz(trace) -> list:
         if not np.isfinite(row).all():
             out += [None, None, None]
         else:
-            out += [round(float(v), 2) for v in row]
+            out += [float(v) for v in row]
     return out
 
 
@@ -530,10 +523,18 @@ def figure_manifest(fig) -> dict[str, Any]:
     return {
         "base": (base.rstrip("/") + "/app/static/"),
         "meshes": meshes,
+        "mesh_key": _manifest_key(meshes),
         "items": items,
+        "item_key": _manifest_key(items),
         "animation": animation,
+        "animation_key": _manifest_key(animation),
         "notes": notes,
     }
+
+
+def _manifest_key(data) -> str:
+    encoder = json.JSONEncoder(separators=(",", ":"))
+    return hashlib.sha256(encoder.encode(data).encode()).hexdigest()
 
 
 # --------------------------------------------------------------------------
@@ -589,8 +590,10 @@ _CSS = """
 """
 
 _JS = """
-const geometryCache = new Map();   // url -> Promise<THREE.BufferGeometry>
-const animCache = new Map();       // url -> Promise<Float32Array>
+const geometryCache = new Map();   // URL -> ArrayBuffer promise and byte size
+const animCache = new Map();       // URL list -> typed array promise and byte size
+const geometryBytes = 128 * 1024 ** 2;
+const animationBytes = 128 * 1024 ** 2;
 const viewers = new WeakMap();     // parentElement -> viewer
 let threePromise = null;
 
@@ -613,27 +616,47 @@ function loadThree(base) {
   return threePromise;
 }
 
-function geometry(THREE, base, m) {
-  if (!geometryCache.has(m.url)) {
-    geometryCache.set(m.url, getBlob(base, m.url).then((r) => {
-      if (!r.ok) throw new Error(`${r.status} ${m.url}`);
-      return r.arrayBuffer();
-    }).then((buf) => {
-      const g = new THREE.BufferGeometry();
-      const pos = new Float32Array(buf, 0, m.nv * 3);
-      const idx = new Uint32Array(buf, m.nv * 12, m.nt * 3);
-      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      g.setIndex(new THREE.BufferAttribute(idx, 1));
-      if (m.colors) {
-        const col = new Uint8Array(buf, m.nv * 12 + m.nt * 12, m.nv * 3);
-        g.setAttribute("color", new THREE.BufferAttribute(col, 3, true));
-      }
-      g.computeBoundingBox();
-      g.computeBoundingSphere();
-      return g;
-    }));
+function cachePayload(cache, key, bytes, budget, load) {
+  const existing = cache.get(key);
+  if (existing) {
+    cache.delete(key);
+    cache.set(key, existing);
+    return existing.promise;
   }
-  return geometryCache.get(m.url);
+  if (bytes > budget) return load();
+  const entry = {bytes, promise: load().catch((error) => {
+    if (cache.get(key) === entry) cache.delete(key);
+    throw error;
+  })};
+  cache.set(key, entry);
+  let used = 0;
+  for (const item of cache.values()) used += item.bytes;
+  while (used > budget || cache.size > 128) {
+    const [oldest, item] = cache.entries().next().value;
+    used -= item.bytes;
+    cache.delete(oldest);
+  }
+  return entry.promise;
+}
+
+async function geometry(THREE, base, m) {
+  const key = base + m.url;
+  const bytes = m.nv * (m.colors ? 15 : 12) + m.nt * 12;
+  const buf = await cachePayload(geometryCache, key, bytes, geometryBytes, async () => {
+    const r = await getBlob(base, m.url);
+    if (!r.ok) throw new Error(`${r.status} ${m.url}`);
+    return r.arrayBuffer();
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(buf, 0, m.nv * 3), 3));
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, m.nv * 12, m.nt * 3), 1));
+  if (m.colors) {
+    const col = new Uint8Array(buf, m.nv * 12 + m.nt * 12, m.nv * 3);
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3, true));
+  }
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
 }
 
 function makeViewer(root, lib) {
@@ -767,16 +790,25 @@ function legend(v, data) {
 
 async function updateMeshes(v, data) {
   const { THREE } = v.lib;
-  const key = data.meshes.map((m) => m.url + m.opacity + m.color).join("|");
+  const key = data.base + data.mesh_key;
   if (key === v.meshKey) return;
   v.meshKey = key;
   const status = v.root.querySelector(".sf3d-status");
   const tris = data.meshes.reduce((s, m) => s + m.nt, 0);
   status.textContent = `loading ${(tris / 1e6).toFixed(2)}M triangles…`;
   const t0 = performance.now();
-  const geoms = await Promise.all(data.meshes.map((m) => geometry(THREE, data.base, m)));
-  if (key !== v.meshKey) return;  // a newer figure arrived meanwhile
-  v.groups.meshes.children.slice().forEach((mesh) => { mesh.material.dispose(); v.groups.meshes.remove(mesh); });
+  let geoms;
+  try {
+    geoms = await Promise.all(data.meshes.map((m) => geometry(THREE, data.base, m)));
+  } catch (error) {
+    if (key === v.meshKey) v.meshKey = "";
+    throw error;
+  }
+  if (key !== v.meshKey || !v.alive) {
+    geoms.forEach((mesh) => mesh.dispose());
+    return;
+  }
+  disposeGroup(v.groups.meshes);
   data.meshes.forEach((m, n) => {
     const material = new THREE.MeshPhongMaterial({
       color: m.colors ? 0xffffff : new THREE.Color(...m.color), vertexColors: m.colors,
@@ -795,10 +827,10 @@ async function updateMeshes(v, data) {
 
 function updateItems(v, data) {
   const { THREE } = v.lib;
-  const key = JSON.stringify(data.items);
+  const key = data.item_key;
   if (key === v.itemKey) return;
   v.itemKey = key;
-  v.groups.items.children.slice().forEach((o) => { o.geometry.dispose(); o.material.dispose(); v.groups.items.remove(o); });
+  disposeGroup(v.groups.items);
   for (const it of data.items) {
     const pts = [];
     const segs = [];
@@ -836,9 +868,9 @@ function updateItems(v, data) {
 function animBlob(base, urls, floats, Type = Float32Array, then = null) {
   // One array from the parts a big track was split into (static files are
   // capped at 200 MB), in order; ``then`` runs once on it (cached after).
-  const key = urls.join("|");
-  if (!animCache.has(key)) {
-    animCache.set(key, Promise.all(urls.map((url) => {
+  const key = base + urls.join("|") + "#" + Type.name + "#" + floats;
+  return cachePayload(animCache, key, floats * Type.BYTES_PER_ELEMENT, animationBytes,
+    () => Promise.all(urls.map((url) => {
       return getBlob(base, url).then((r) => {
         if (!r.ok) throw new Error(`${r.status} ${url}`);
         return r.arrayBuffer();
@@ -857,8 +889,15 @@ function animBlob(base, urls, floats, Type = Float32Array, then = null) {
       }
       return then ? then(out) : out;
     }));
+}
+
+function disposeGroup(group) {
+  for (const obj of group.children.slice()) {
+    obj.dispose?.();
+    obj.geometry.dispose();
+    obj.material.dispose();
+    group.remove(obj);
   }
-  return animCache.get(key);
 }
 
 function bodyRows(base, t, frames) {
@@ -949,17 +988,23 @@ function setFrame(v, f) {
 async function updateAnimation(v, data) {
   const { THREE } = v.lib;
   const a = data.animation;
-  const key = a ? a.urls.join("|") + "#" + a.tracks.map((t) => (t.urls || []).join("|")).join(";") : "";
+  const key = data.base + data.animation_key;
   if (key === v.animKey) return;
   v.animKey = key;
-  v.groups.anim.children.slice().forEach((o) => { o.geometry.dispose(); o.material.dispose(); v.groups.anim.remove(o); });
+  disposeGroup(v.groups.anim);
   v.anim = null;
   v.ui.box.style.display = a ? "" : "none";
   if (!a) return;
-  const arr = await animBlob(data.base, a.urls, a.points * 3);
-  const rowsets = await Promise.all(a.tracks.map((t) => t.kind === "instances" ? animBlob(data.base, t.urls, t.count * 7)
-    : t.kind === "bodies" ? bodyRows(data.base, t, a.labels.length) : null));
-  if (key !== v.animKey) return;
+  let arr, rowsets;
+  try {
+    arr = await animBlob(data.base, a.urls, a.points * 3);
+    rowsets = await Promise.all(a.tracks.map((t) => t.kind === "instances" ? animBlob(data.base, t.urls, t.count * 7)
+      : t.kind === "bodies" ? bodyRows(data.base, t, a.labels.length) : null));
+  } catch (error) {
+    if (key === v.animKey) v.animKey = "";
+    throw error;
+  }
+  if (key !== v.animKey || !v.alive) return;
   a.tracks.forEach((t, k) => { if (rowsets[k]) t.rows = rowsets[k]; });
   const objs = a.tracks.map((t) => {
     if (t.kind === "instances" || t.kind === "bodies") {
@@ -1025,6 +1070,8 @@ export default function (component) {
     if (v && !parentElement.isConnected) {
       v.alive = false;
       v.observer.disconnect();
+      v.controls.dispose();
+      Object.values(v.groups).forEach(disposeGroup);
       v.renderer.dispose();
       viewers.delete(parentElement);
     }

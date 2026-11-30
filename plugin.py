@@ -256,11 +256,13 @@ class Plugin:
             }
         else:
             widget_params = {**kwargs, "key": full_key}
-        # Create widget
         try:
             widget_value = widget_type(*args, **widget_params)
-        except:  # noqa: E722
-            widget_params = {**kwargs, "key": full_key}
+        except TypeError as error:
+            if value_param is None or f"unexpected keyword argument '{value_param}'" not in str(error):
+                raise
+            self.logger.warning("Widget {} does not accept {}", full_key, value_param)
+            del widget_params[value_param]
             widget_value = widget_type(*args, **widget_params)
 
         # Serialize and save if value changes

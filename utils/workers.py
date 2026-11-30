@@ -1,6 +1,8 @@
 """Joblib scratch, payload spilling and worker-count planning."""
 
 import os
+import re
+from pathlib import Path
 from typing import Any, Literal, overload
 
 from loguru import logger
@@ -102,6 +104,35 @@ def sweep_orphaned_joblib_folders(directories=None):
             removed_bytes += size
             removed += 1
     return removed, removed_bytes
+
+
+def sweep_orphaned_process_dirs(directories, pattern: re.Pattern[str]) -> int:
+    """Remove owned staging directories with a dead PID in their names."""
+    import shutil
+
+    removed = 0
+    for directory in dict.fromkeys(Path(root).resolve() for root in directories):
+        try:
+            entries = list(directory.iterdir())
+        except OSError:
+            continue
+        for path in entries:
+            match = pattern.fullmatch(path.name)
+            if match is None or path.is_symlink() or not path.is_dir() or path.is_mount():
+                continue
+            try:
+                if path.stat().st_uid != os.getuid():
+                    continue
+                os.kill(int(match.group("pid")), 0)
+            except ProcessLookupError:
+                try:
+                    shutil.rmtree(path)
+                except OSError:
+                    continue
+                removed += 1
+            except (OSError, OverflowError):
+                continue
+    return removed
 
 
 #: Arrays smaller than this stay in RAM: a file costs an inode, an open

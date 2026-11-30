@@ -49,17 +49,23 @@ def radio_map_to_numpy(radio_map, metric, tx_idx, db_scale):
         data = dr.max(data, axis=0)
 
     data_np = data.numpy()
+    return _power_to_db(data_np, metric) if db_scale else data_np
 
-    if db_scale:
-        with np.errstate(divide="ignore"):  # Ignore log10 of zero
-            if metric == "rss":
-                # Convert W to dBm
-                data_np = 10 * np.log10(data_np * 1000)
-            else:
-                # Convert linear to dB
-                data_np = 10 * np.log10(data_np)
 
-    return data_np
+def _power_to_db(power, metric):
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return 10 * np.log10(power) + (30 if metric == "rss" else 0)
+
+
+def _vertex_power(face_power, indices, n_vertices):
+    """Average incident faces in linear scale, leaving unobserved vertices missing."""
+    valid = np.isfinite(face_power) & (face_power >= 0)
+    summed = np.zeros(n_vertices)
+    counts = np.zeros(n_vertices, dtype=np.int64)
+    for index in indices:
+        np.add.at(summed, index[valid], face_power[valid])
+        np.add.at(counts, index[valid], 1)
+    return np.divide(summed, counts, out=np.full(n_vertices, np.nan), where=counts > 0)
 
 
 # Max radiomap cells per axis sent to Plotly. A go.Surface / Mesh3d with
@@ -98,17 +104,10 @@ def add_planar_radiomap_to_figure(
     # spatial extent; only the on-screen resolution is reduced.
     step_y = max(1, int(np.ceil(num_cells_y / MAX_RADIOMAP_CELLS_PER_AXIS)))
     step_x = max(1, int(np.ceil(num_cells_x / MAX_RADIOMAP_CELLS_PER_AXIS)))
-    if step_x > 1 or step_y > 1:
-        data_np = data_np[::step_y, ::step_x]
-        num_cells_y, num_cells_x = data_np.shape
-
+    data_np = data_np[::step_y, ::step_x]
     try:
-        bbox = radio_map.measurement_surface.bbox()
-        x_coords = np.linspace(bbox.min.x, bbox.max.x, num_cells_x)
-        y_coords = np.linspace(bbox.min.y, bbox.max.y, num_cells_y)
-        x, y = np.meshgrid(x_coords, y_coords)
-        z_val = bbox.center().z
-        z = np.full_like(x, z_val)
+        centers = radio_map.cell_centers[::step_y, ::step_x, :].numpy()
+        x, y, z = np.moveaxis(centers, -1, 0)
     except Exception as e:
         st.error(f"Could not reconstruct radiomap grid from bbox: {e}")
         return
@@ -127,7 +126,7 @@ def add_planar_radiomap_to_figure(
         )
     else:
         colorbar_title = metric.upper()
-    custom_data_stacked = np.stack([data_np.T], axis=-1)
+    custom_data_stacked = data_np[..., None]
 
     fig.add_trace(
         go.Surface(
@@ -176,7 +175,7 @@ def add_mesh_radiomap_to_figure(
     if not isinstance(radio_map, MeshRadioMap):
         raise TypeError("This function only works with MeshRadioMap")
 
-    data_np = radio_map_to_numpy(radio_map, metric, tx_idx, db_scale)
+    face_power = radio_map_to_numpy(radio_map, metric, tx_idx, False)
     mesh = radio_map.measurement_surface
     vertices = mesh.vertex_positions_buffer().numpy()
     faces = mesh.faces_buffer().numpy()
@@ -187,6 +186,7 @@ def add_mesh_radiomap_to_figure(
     # Add slight visual offset to avoid z-fighting with the actual ground object
     z = z + 0.05
 
+    data_np = _power_to_db(face_power, metric) if db_scale else face_power
     finite_data = data_np[np.isfinite(data_np)]
     if vmin is None:
         vmin = np.min(finite_data) if finite_data.size > 0 else 0
@@ -202,24 +202,9 @@ def add_mesh_radiomap_to_figure(
     else:
         colorbar_title = metric.upper()
 
-    # Map per-triangle data to per-vertex data for smooth shading.
-    # Vectorized scatter-add (np.add.at handles repeated vertex indices)
-    # replaces a Python double loop that was O(faces) and stalled on fine
-    # meshes.
-    num_vertices = len(x)
-    vertex_values = np.zeros(num_vertices)
-    vertex_counts = np.zeros(num_vertices)
-
-    for idx in (i, j, k):
-        np.add.at(vertex_values, idx, data_np)
-        np.add.at(vertex_counts, idx, 1)
-
-    vertex_values = np.divide(
-        vertex_values,
-        vertex_counts,
-        out=np.full_like(vertex_values, np.nan),
-        where=vertex_counts > 0,
-    )
+    vertex_values = _vertex_power(face_power, (i, j, k), len(x))
+    if db_scale:
+        vertex_values = _power_to_db(vertex_values, metric)
 
     fig.add_trace(
         go.Mesh3d(

@@ -1,11 +1,13 @@
 import importlib.util
 import subprocess
+import tomllib
 from pathlib import Path
 
 from git import Repo
 from loguru import logger
 
 from plugin import Plugin
+from project_paths import PROJECT
 
 
 class PluginManager:
@@ -24,7 +26,7 @@ class PluginManager:
             None
         """
         self.logger = logger.bind(class_name=self.__class__.__name__)
-        self.plugins_dir = Path(plugins_dir)
+        self.plugins_dir = PROJECT / "plugins" if plugins_dir == "plugins" else Path(plugins_dir)
         self.plugins = {}
 
         self.logger.info(
@@ -34,7 +36,27 @@ class PluginManager:
         self.plugins_dir.mkdir(parents=True, exist_ok=True)
         self.logger.debug("Created plugins directory if not exists")
 
-    def load_plugins(self):
+    def available_plugin_paths(self) -> dict[str, Path]:
+        """Read labels from plugin configuration without importing the modules."""
+        catalog = {}
+        for directory in sorted(self.plugins_dir.iterdir()):
+            if directory.name.startswith((".", "__")) or not (directory / "plugin.py").is_file():
+                continue
+            config = {}
+            try:
+                with (directory / "configs/config.toml").open("rb") as stream:
+                    config = tomllib.load(stream)
+            except (OSError, ValueError):
+                pass
+            names = config.get("entry_points")
+            if not isinstance(names, list) or not names:
+                names = [config.get("name") or directory.name]
+            for name in names:
+                if isinstance(name, str):
+                    catalog.setdefault(name, directory)
+        return catalog
+
+    def load_plugins(self, selected=None):
         """
         Load and register all available plugins from the specified directory.
 
@@ -54,7 +76,12 @@ class PluginManager:
         self.logger.debug("Cleared existing plugins cache")
 
         plugin_count = 0
-        for entry in self.plugins_dir.iterdir():
+        candidates = (
+            sorted(self.plugins_dir.iterdir())
+            if selected is None
+            else sorted({path for name, path in self.available_plugin_paths().items() if name in selected})
+        )
+        for entry in candidates:
             plugin_name = entry.name
             plugin_path = entry.resolve()
 

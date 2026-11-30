@@ -1,6 +1,7 @@
 """Free / available memory (cgroup aware), solver headroom and OOM kills."""
 
 import os
+from contextlib import contextmanager
 
 
 # ---------------------------------------------------------------------------
@@ -156,6 +157,42 @@ def solver_memory_headroom(
         if room < headroom:
             headroom, limit = room, int(limit_text)
     return headroom, limit
+
+
+def worker_memory_budget() -> int:
+    """Per-job CPU allocation budget, with headroom for the live application."""
+    headroom, _ = solver_memory_headroom()
+    return int(0.6 * (headroom or 0))
+
+
+def limit_worker_address_space(ram_bytes: int) -> None:
+    """Enforce a memory limit inside a dedicated CPU subprocess."""
+    import resource
+
+    if ram_bytes <= 0:
+        raise ValueError("Worker memory limit must be positive.")
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if hard != resource.RLIM_INFINITY:
+        ram_bytes = min(ram_bytes, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (ram_bytes, hard))
+
+
+@contextmanager
+def bounded_worker_memory(minimum: int, ceiling: int):
+    """Queue memory-intensive CPU children and recheck their budget at entry."""
+    import fcntl
+
+    from project_paths import PROJECT
+
+    locks = PROJECT / ".tmp" / "worker-locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    with (locks / "memory.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cap = min(ceiling, worker_memory_budget())
+        if minimum > cap:
+            raise MemoryError("Available worker memory fell below the estimate.")
+        limit_worker_address_space(cap)
+        yield
 
 
 def cgroup_oom_kills(

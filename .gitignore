@@ -188,14 +188,13 @@ other_docs
 !/sionna-scenes/README.md
 *.json
 test*
-# Keep the offline-keygen regression suite reviewable even though legacy
-# top-level test artifacts remain ignored by the broad rule above.
+# Keep test source visible while excluding local results and data fixtures.
 !/tests/
 /tests/*
-tests/test_offline_keygen.py
-!tests/test_runtime_resources.py
-!tests/test_session_guard_reattach.py
-!tests/test_streamflex_server.py
+!/tests/*.py
+!/tests/apps/
+/tests/apps/*
+!/tests/apps/*.py
 
 # Local documentation drafts.
 /docs/drafts/

@@ -137,7 +137,7 @@ torchvision = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["tests"]
+testpaths = ["tests", "pages/tests"]
 
 [tool.ruff]
 # pages/ and plugins/* are separate git repos without their own pyproject.toml,

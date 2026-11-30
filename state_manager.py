@@ -1,19 +1,26 @@
 import json
 import os
 import pickle
+import subprocess
+import tempfile
 import time
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 
 import streamlit as st
 from loguru import logger
 
-from project_paths import resolve_project_path
+from project_paths import PROJECT, resolve_project_path
+from utils.memory import worker_memory_budget
 
 # Names reserved for the autosave. A leading underscore keeps them out of
 # `list_snapshots`, so they never show up in the manual snapshot picker.
 AUTOSAVE_NAME = "_autosave"
 AUTOSAVE_WIDGETS_NAME = "_autosave.widgets"
 AUTOSAVE_SETTINGS_FILE = ".autosave.json"
+SNAPSHOT_FORMAT_VERSION = 1
+MAX_SNAPSHOT_BYTES = 1024**3
 
 # The data bus is pickled at most this often. Widgets are written on every
 # run (kilobytes); `shared_data` carries whole pipeline payloads and can run
@@ -21,6 +28,64 @@ AUTOSAVE_SETTINGS_FILE = ".autosave.json"
 # out to be slow — see `StateManager.autosave`.
 AUTOSAVE_DATA_INTERVAL_S = 300
 AUTOSAVE_BACKOFF_FACTOR = 20
+
+
+class SnapshotTooLargeError(ValueError):
+    """The snapshot would exceed the on-disk or restore memory budget."""
+
+
+class _BoundedSnapshotWriter:
+    def __init__(self, handle):
+        self.handle = handle
+        self.written = 0
+
+    def write(self, data):
+        self.written += memoryview(data).nbytes
+        if self.written > MAX_SNAPSHOT_BYTES:
+            raise SnapshotTooLargeError(
+                f"Snapshot exceeds {MAX_SNAPSHOT_BYTES / 1024**2:g} MiB. "
+                "Save widgets only or export the intermediate results first."
+            )
+        return self.handle.write(data)
+
+
+@lru_cache(maxsize=1)
+def _snapshot_revision() -> str | None:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=PROJECT,
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _snapshot_metadata(creation_time, selected_plugins, include_data):
+    return {
+        "format_version": SNAPSHOT_FORMAT_VERSION,
+        "created_at": creation_time,
+        "selected_plugins": selected_plugins,
+        "data_included": include_data,
+        "core_revision": _snapshot_revision(),
+    }
+
+
+def _read_pickle(path):
+    """Read a local legacy or current snapshot inside the live RAM budget."""
+    with open(path, "rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if 3 * size > worker_memory_budget():
+            raise SnapshotTooLargeError(
+                "Snapshot exceeds the available restore memory budget."
+            )
+        payload = pickle.load(handle)
+    metadata = payload["metadata"]
+    if metadata.get("format_version", 0) not in (0, SNAPSHOT_FORMAT_VERSION):
+        raise ValueError("Unsupported snapshot format version.")
+    return payload
 
 
 class StateManager:
@@ -44,7 +109,7 @@ class StateManager:
         )
 
     def save_snapshot(
-        self, snapshot_name, data_mgr, widget_mgr, selected_plugins
+        self, snapshot_name, data_mgr, widget_mgr, selected_plugins, *, include_data=True
     ):
         """
         Save current application state to a named snapshot.
@@ -64,11 +129,8 @@ class StateManager:
             # Prepare snapshot data
             creation_time = datetime.now().astimezone()
             snapshot_data = {
-                "metadata": {
-                    "created_at": creation_time,
-                    "selected_plugins": selected_plugins,
-                },
-                "data": data_mgr.export_state(),
+                "metadata": _snapshot_metadata(creation_time, selected_plugins, include_data),
+                "data": data_mgr.export_state() if include_data else {},
                 "widgets": widget_mgr.export_state(),
             }
 
@@ -93,6 +155,8 @@ class StateManager:
             )
             return True
 
+        except SnapshotTooLargeError:
+            raise
         except Exception as e:
             logger.exception(
                 "Failed to save snapshot '{}'! Error: {}", snapshot_name, e
@@ -114,14 +178,12 @@ class StateManager:
             list: A list of selected plugin names if the snapshot is loaded successfully, None otherwise.
         """
         try:
-            st.session_state["current_value"] = {}
             snapshot_path = self._snapshot_path(snapshot_name)
             if not os.path.isfile(snapshot_path):
-                snapshot_path = resolve_project_path(os.path.abspath(snapshot_path))
+                snapshot_path = resolve_project_path(snapshot_path)
             logger.debug("Attempting to load snapshot from: {}", snapshot_path)
 
-            with open(snapshot_path, "rb") as f:
-                snapshot_data = pickle.load(f)
+            snapshot_data = _read_pickle(snapshot_path)
 
             # Log metadata details
             metadata = snapshot_data["metadata"]
@@ -133,6 +195,7 @@ class StateManager:
             )
 
             # Restore state
+            st.session_state["current_value"] = {}
             data_mgr.import_state(snapshot_data["data"])
             logger.debug("Restored data state from snapshot")
 
@@ -141,6 +204,8 @@ class StateManager:
 
             return metadata["selected_plugins"]
 
+        except SnapshotTooLargeError:
+            raise
         except Exception as e:
             logger.exception(
                 "Failed to load snapshot '{}'! Error: {}", snapshot_name, e
@@ -243,7 +308,9 @@ class StateManager:
     # ------------------------------------------------------------------
 
     def _snapshot_path(self, snapshot_name):
-        """Absolute path of a snapshot file (no existence check)."""
+        """Path of a named local snapshot without an existence check."""
+        if not snapshot_name or Path(snapshot_name).name != snapshot_name:
+            raise ValueError("Snapshot name must be a single filename.")
         return os.path.join(self.snapshots_dir, f"{snapshot_name}.pkl")
 
     def _write_pickle(self, path, payload):
@@ -255,15 +322,19 @@ class StateManager:
         atomic, so a failed write leaves the previous snapshot intact instead
         of a half-written pickle that fails to load.
         """
-        tmp_path = f"{path}.tmp"
+        tmp_path = None
         try:
-            with open(tmp_path, "wb") as handle:
-                pickle.dump(payload, handle)
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=Path(path).parent,
+                prefix=f".{Path(path).name}.", suffix=".tmp", delete=False,
+            ) as handle:
+                tmp_path = handle.name
+                pickle.dump(payload, _BoundedSnapshotWriter(handle), protocol=pickle.HIGHEST_PROTOCOL)
             os.replace(tmp_path, path)
         except BaseException:
             # BaseException on purpose: a StopException mid-write must not
             # leave the scratch file behind either.
-            if os.path.exists(tmp_path):
+            if tmp_path is not None:
                 try:
                     os.remove(tmp_path)
                 except OSError:
@@ -281,19 +352,24 @@ class StateManager:
         started = time.perf_counter()
         creation_time = datetime.now().astimezone()
         payload = {
-            "metadata": {
-                "created_at": creation_time,
-                "selected_plugins": selected_plugins,
-            },
+            "metadata": _snapshot_metadata(creation_time, selected_plugins, False),
             "widgets": widget_mgr.export_state(),
         }
 
         self._write_pickle(self._snapshot_path(AUTOSAVE_WIDGETS_NAME), payload)
 
         if include_data:
-            payload = dict(payload, data=data_mgr.export_state())
+            payload = dict(
+                payload,
+                metadata=_snapshot_metadata(creation_time, selected_plugins, True),
+                data=data_mgr.export_state(),
+            )
             path = self._snapshot_path(AUTOSAVE_NAME)
-            self._write_pickle(path, payload)
+            try:
+                self._write_pickle(path, payload)
+            except SnapshotTooLargeError as error:
+                logger.warning("Autosave retained the previous data snapshot. {}", error)
+                return time.perf_counter() - started
             duration = time.perf_counter() - started
             logger.info(
                 "Autosaved session state ({:.1f} MB, {:.2f} s)",
@@ -348,23 +424,26 @@ class StateManager:
 
             data_entry = status.get(AUTOSAVE_NAME)
             if data_entry:
-                with open(self._snapshot_path(AUTOSAVE_NAME), "rb") as handle:
-                    payload = pickle.load(handle)
-                data_mgr.import_state(payload.get("data", {}))
-                widget_mgr.import_state(payload["widgets"])
-                selected_plugins = payload["metadata"]["selected_plugins"]
-                logger.info(
-                    "Restored autosaved data bus and widgets from {}",
-                    datetime.fromtimestamp(data_entry[0]).astimezone(),
-                )
+                try:
+                    payload = _read_pickle(self._snapshot_path(AUTOSAVE_NAME))
+                except SnapshotTooLargeError as error:
+                    logger.warning("Restoring widgets only. {}", error)
+                    data_entry = None
+                else:
+                    data_mgr.import_state(payload.get("data", {}))
+                    widget_mgr.import_state(payload["widgets"])
+                    selected_plugins = payload["metadata"]["selected_plugins"]
+                    logger.info(
+                        "Restored autosaved data bus and widgets from {}",
+                        datetime.fromtimestamp(data_entry[0]).astimezone(),
+                    )
 
             widgets_entry = status.get(AUTOSAVE_WIDGETS_NAME)
             if widgets_entry and (
                 not data_entry or widgets_entry[0] > data_entry[0]
             ):
                 path = self._snapshot_path(AUTOSAVE_WIDGETS_NAME)
-                with open(path, "rb") as handle:
-                    payload = pickle.load(handle)
+                payload = _read_pickle(path)
                 widget_mgr.import_state(payload["widgets"])
                 selected_plugins = payload["metadata"]["selected_plugins"]
                 logger.info(

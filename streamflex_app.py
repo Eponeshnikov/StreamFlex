@@ -19,6 +19,7 @@ from utils import (
     logger_init,
 )
 from utils.agent_session import is_agent_session
+from utils.logs import archive_current_log
 from widget_manager import WidgetManager
 
 
@@ -142,7 +143,7 @@ def clear_cache_dirs(
 ):
     """
     Clear specified cache directories with options for selective clearing.
-    Always clears .tmp directory when called.
+    Clears temporary files only with cache files.
 
     Args:
         clear_cache (bool): Clear all files in .cache directory (if True) or selected categories (if False)
@@ -182,11 +183,7 @@ def clear_cache_dirs(
     try:
         cleared = []
 
-        # Always clear .tmp — on every scratch root, since the location is a
-        # per-plugin choice and one session can spread over both disks.
-        # sum(), not any(): any() short-circuits and would leave the second
-        # root untouched.
-        if sum(_unlink_files(d) for d in all_tmp_dirs()):
+        if clear_cache and sum(_unlink_files(d) for d in all_tmp_dirs()):
             cleared.append("temporary files")
 
         # Clear .cache directories
@@ -444,11 +441,20 @@ def cache_management_ui():
         #     )
 
         clear_output = "output_data" in clear_select
+        global_targets = []
+        if clear_cache_box:
+            global_targets.extend([*all_cache_dirs(), *all_tmp_dirs()])
+        if clear_output:
+            global_targets.extend(STORAGE_ROOTS.values())
+        confirmed = False
+        if global_targets:
+            st.caption("Files directly under " + ", ".join(f"`{root}`" for root in global_targets))
+            confirmed = st.text_input("Type CLEAR to confirm", key=f"clear_confirm_{tuple(clear_select)}") == "CLEAR"
 
         if st.button(
             "🗑️ Execute Clearing",
             key="execute_clearing",
-            disabled=len(clear_select) == 0,
+            disabled=not confirmed,
         ):
             success, msg = clear_cache_dirs(
                 clear_cache=clear_cache_box,
@@ -652,15 +658,9 @@ def load_monitor():
         st.error("High Memory usage detected!")
 
 
-def rerun_ui():
-    rerun_default_scope = st.segmented_control(
-        "Rerun Scope",
-        ["app", "fragment"],
-        default="fragment",
-        help="Rerun scope for widgets",
-        key="rerun_scope",
-    )
-    return rerun_default_scope
+@st.fragment(run_every="1s")
+def live_load_monitor():
+    load_monitor()
 
 
 @st.fragment
@@ -786,7 +786,8 @@ def autosave_ui(state_mgr, data_mgr, widget_mgr):
                 st.session_state["_autosave_resumed"] = True
                 st.rerun()
     with col2:
-        if st.button("🗑️ Drop", key="autosave_drop_btn"):
+        drop = st.checkbox("Confirm dropping autosave", key="autosave_drop_confirm")
+        if st.button("🗑️ Drop", key="autosave_drop_btn", disabled=not drop):
             state_mgr.clear_autosave()
             st.rerun()
 
@@ -832,6 +833,7 @@ def _wait_for_detached_run():
 
 def global_trigger_onclick():
     st.session_state["global_trigger"] = True
+    st.session_state["timestemp"] = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
 
 
 def global_trigger():
@@ -856,6 +858,7 @@ def snapshot_management_ui(state_mgr, data_mgr, widget_mgr):
     # Save Snapshot
     with st.expander("💾 Save Snapshot", expanded=True):
         snapshot_name = st.text_input("Name your snapshot")
+        include_data = st.checkbox("Include plugin results", value=False)
         if st.button("💾 Save", key="save_btn"):
             if snapshot_name:
                 try:
@@ -867,6 +870,7 @@ def snapshot_management_ui(state_mgr, data_mgr, widget_mgr):
                         data_mgr,
                         widget_mgr,
                         selected_plugins,
+                        include_data=include_data,
                     ):
                         logger.info(f"Saved snapshot: {snapshot_name}")
                         st.success(f"✅ Saved: {snapshot_name}")
@@ -884,10 +888,17 @@ def snapshot_management_ui(state_mgr, data_mgr, widget_mgr):
         selected_snapshot = st.selectbox(
             "Available snapshots", snapshots, key="snap_sel"
         )
+        confirmed = (
+            st.text_input(
+                "Type the snapshot name to delete it",
+                key=f"delete_snapshot_confirm_{selected_snapshot}",
+            ) == selected_snapshot
+            if selected_snapshot else False
+        )
 
         col1, col2 = st.columns(2)
         with col1:
-            if st.button("📂 Load", key="load_btn"):
+            if st.button("📂 Load", key="load_btn", disabled=not selected_snapshot):
                 try:
                     selected_plugins = state_mgr.load_snapshot(
                         selected_snapshot, data_mgr, widget_mgr
@@ -906,7 +917,7 @@ def snapshot_management_ui(state_mgr, data_mgr, widget_mgr):
                     st.error("❌ Failed to load snapshot")
 
         with col2:
-            if st.button("🗑️ Delete", key="del_btn"):
+            if st.button("🗑️ Delete", key="del_btn", disabled=not confirmed):
                 try:
                     if state_mgr.delete_snapshot(selected_snapshot):
                         logger.info(
@@ -928,8 +939,8 @@ def main():
     # a session. setdefault (not a plain assignment) keeps the value written by
     # the trigger's on_click callback, which fires before this rerun.
     st.session_state.setdefault("global_trigger", False)
-    st.session_state["timestemp"] = (
-        datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
+    st.session_state.setdefault(
+        "timestemp", datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
     )
     st.set_page_config(page_title="Dynamic Plugin System", layout="wide")
 
@@ -955,44 +966,40 @@ def main():
     if not agent:
         autoresume_state(state_mgr, data_mgr, widget_mgr)
 
-    # Load plugins with error handling
-    with st.spinner("🔌 Loading plugins..."):
-        try:
-            plugin_mgr.load_plugins()
-            logger.info(f"Loaded {len(plugin_mgr.plugins)} plugins")
-        except Exception as e:
-            logger.error(f"Plugin loading failed: {e}")
-            st.error("Failed to load plugins")
-            return
-
     # Sidebar Section
     with st.sidebar:
         if not agent:
-            snapshot_management_ui(state_mgr, data_mgr, widget_mgr)
-            global_trigger()
-            cache_management_ui()
+            section = st.segmented_control(
+                "Workspace", ("Run", "Snapshots", "Storage"),
+                default="Run", key="workspace_sidebar_section",
+            ) or "Run"
+            if section == "Snapshots":
+                snapshot_management_ui(state_mgr, data_mgr, widget_mgr)
+            elif section == "Storage":
+                cache_management_ui()
+            else:
+                global_trigger()
         toc.placeholder(sidebar=True)
         with st.expander(
             "Rerun Control",
             expanded=False,
             icon=":material/published_with_changes:",
         ):
-            rerun_scope = rerun_ui()
             rerun_bttn()
 
     # Plugin Selection
-    available_plugins = [p.get_name() for p in plugin_mgr.get_plugins()]
+    available_plugins = list(plugin_mgr.available_plugin_paths())
     selected_plugins = st.multiselect(
         "🔌 Select Active Plugins",
         available_plugins,
         key="selected_plugins",
-        default=st.session_state.get("selected_plugins", []),
         help="Select multiple plugins to activate them",
     )
 
     # Plugin Execution
     try:
         if selected_plugins and not _wait_for_detached_run():
+            plugin_mgr.load_plugins(selected_plugins)
             st.subheader("🚀 Active Plugins")
             for plugin_name in selected_plugins:
                 with st.container():
@@ -1000,8 +1007,6 @@ def main():
                     if plugin:
                         try:
                             toc.header(f"{plugin_name}")
-                            if rerun_scope is not None:
-                                plugin.global_rerun_scope = rerun_scope
                             plugin.run_notification(
                                 data_mgr, widget_mgr, manage_resources=True
                             )
@@ -1018,6 +1023,8 @@ def main():
                                 f"{type(e).__module__}.{type(e).__name__}: {e!r}"
                             )
                             raise
+                    else:
+                        st.error(f"Plugin unavailable: {plugin_name}")
             toc.generate()
         elif not selected_plugins:
             st.info(
@@ -1036,13 +1043,16 @@ def main():
     autosave_state(state_mgr, data_mgr, widget_mgr)
 
     # Enhanced Debug Section
-    with st.sidebar.expander("🔍 Debug Console"):
+    console = st.sidebar.expander("🔍 Debug Console", key="streamflex_debug", on_change="rerun")
+    if not console.open:
+        return
+    with console:
         st.subheader("📊 System Resources (Beta)")
         real_time_monitor = st.checkbox(
             "Enable real time monitor", key="real_time_monitor"
         )
         if real_time_monitor:
-            st.fragment(run_every=1)(load_monitor)()
+            live_load_monitor()
         else:
             load_monitor()
         tab1, tab2 = st.tabs(["📝 Session State", "📟 Terminal Output"])
@@ -1090,17 +1100,16 @@ def main():
             if st.button("🔄 Refresh All"):
                 st.rerun()
         with col2:
-            if st.button("🗑️ Clear Logs"):
-                latest_log = max(
-                    [
-                        os.path.join("logs", f)
-                        for f in os.listdir("logs")
-                        if f.endswith(".log")
-                    ],
-                    key=os.path.getmtime,
-                )
-                open(latest_log, "w").close()
-                st.rerun()
+            if st.button("Archive current log"):
+                try:
+                    archived = archive_current_log()
+                except OSError as error:
+                    st.error(str(error))
+                else:
+                    if archived is not None:
+                        st.toast(f"Log archived to `{archived}`")
+                        st.rerun()
+                    st.info("No active log to archive.")
 
 
 if __name__ == "__main__":
