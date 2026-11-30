@@ -43,67 +43,81 @@ pages:
       private_cir_correlation: {tab: correlation}
       private_cir_dataset_explorer: {tab: datasets}
       private_cir_ray_analysis: {tab: rays}
-      private_cir_room_1405_rt_vs_vna: {tab: rt_vna}
+      private_cir_room_1405_rt_vs_vna: {tab: comparison, view: vna}
   private_wiworld_restore.py:
-    title: "Restore WiWorld"
+    title: "Prepare WiWorld"
+    title_ru: "Подготовка WiWorld"
     url_path: "wiworld_restore"
     icon: ":material/folder_open:"
-  private_feature_peak_importance.py: {title: "Feature Peak Importance", icon: ":material/bar_chart:"}
-  private_first_component_dataset.py: {title: "First Component Dataset", icon: ":material/dataset:"}
-  private_first_component_model_train.py: {title: "First Component Model Train", icon: ":material/model_training:"}
-  private_key_generation.py: {title: "Key Generation", icon: ":material/key:"}
-  private_material_editor.py: {title: "Material Editor", icon: ":material/layers:"}
-  private_offline_keygen.py: {title: "Offline Keygen", icon: ":material/key:"}
-  private_offline_keygen_v2.py: {title: "Offline Keygen v2", icon: ":material/key:"}
-  private_osm_scene_builder.py: {title: "OSM Scene Builder", icon: ":material/map:"}
-  private_peak_dataset_merge.py: {title: "Peak Dataset Merge", icon: ":material/merge_type:"}
-  private_peak_dataset_preparation.py: {title: "Peak Dataset Preparation", icon: ":material/dataset:"}
-  private_peak_global_analysis.py: {title: "Peak Global Analysis", icon: ":material/monitoring:"}
-  private_peak_model_train.py: {title: "Peak Model Train", icon: ":material/model_training:"}
-  private_peaks_processing.py: {title: "Peaks Processing", icon: ":material/filter_alt:"}
-  private_peaks_visualizer.py: {title: "Peaks Visualizer", icon: ":material/show_chart:"}
-  private_position_selector.py: {title: "Position Selector", icon: ":material/my_location:"}
-  private_scene_preview_2.py: {title: "Scene Preview 2", icon: ":material/view_in_ar:"}
-  csv_plot_editor.py: {title: "CSV Plot Editor", icon: ":material/table_chart:"}
-  ldpc_sionna_demo.py: {title: "LDPC Sionna Demo", icon: ":material/memory:"}
-  plotly_style_configurator.py: {title: "Plotly Style Configurator", icon: ":material/palette:"}
+  private_feature_peak_importance.py: {title: "Peak feature importance", title_ru: "Вклад признаков пиков", icon: ":material/bar_chart:"}
+  private_first_component_dataset.py: {title: "First-component dataset", title_ru: "Датасет первой компоненты", icon: ":material/dataset:"}
+  private_first_component_model_train.py: {title: "Train first-component model", title_ru: "Обучение модели первой компоненты", icon: ":material/model_training:"}
+  private_key_generation.py:
+    title: "Legacy key material experiment"
+    visibility: hidden
+  private_offline_keygen.py:
+    title: "Legacy offline key generator"
+    visibility: hidden
+  private_offline_keygen_v2.py:
+    title: "Key generation"
+    title_ru: "Генерация ключей"
+    icon: ":material/key:"
+    url_path: "key_generation"
+    aliases:
+      private_offline_keygen_v2: {}
+  private_material_editor.py: {title: "Material editor", title_ru: "Редактор материалов", icon: ":material/layers:"}
+  private_osm_scene_builder.py: {title: "Build a scene from OSM", title_ru: "Сцена из OSM", icon: ":material/map:"}
+  private_peak_dataset_merge.py: {title: "Merge peak datasets", title_ru: "Объединение датасетов пиков", icon: ":material/merge_type:"}
+  private_peak_dataset_preparation.py: {title: "Prepare peak dataset", title_ru: "Подготовка датасета пиков", icon: ":material/dataset:"}
+  private_peak_global_analysis.py: {title: "Global peak analysis", title_ru: "Сводный анализ пиков", icon: ":material/monitoring:"}
+  private_peak_model_train.py: {title: "Train peak model", title_ru: "Обучение модели пиков", icon: ":material/model_training:"}
+  private_peaks_processing.py: {title: "Peak detection", title_ru: "Выделение пиков", icon: ":material/filter_alt:"}
+  private_peaks_visualizer.py: {title: "Peak explorer", title_ru: "Просмотр пиков", icon: ":material/show_chart:"}
+  private_position_selector.py: {title: "TX/RX positions", title_ru: "Позиции TX/RX", icon: ":material/my_location:"}
+  private_scene_preview_2.py: {title: "3D scene preview", title_ru: "Просмотр 3D-сцены", icon: ":material/view_in_ar:"}
+  csv_plot_editor.py: {title: "CSV plot editor", title_ru: "Графики из CSV", icon: ":material/table_chart:"}
+  ldpc_sionna_demo.py: {title: "LDPC demo", title_ru: "Демонстрация LDPC", icon: ":material/memory:"}
+  plotly_style_configurator.py: {title: "Plot styling", title_ru: "Настройка графиков", icon: ":material/palette:"}
 
 categories:
-  "Experiments":
+  "CIR analysis":
+    title_ru: "Анализ CIR"
     match: any
     rules:
       - type: contains
         value: "cir_comparison"
-      - type: contains
-        value: "wiworld_restore"
 
-  "Coding":
+  "Coding and keys":
+    title_ru: "Кодирование и ключи"
     match: any
     rules:
       - type: contains
         value: "ldpc"
+      - type: contains
+        value: "key_generation"
+      - type: contains
+        value: "offline_keygen"
 
-  "First Component":
+  "Model training":
+    title_ru: "Обучение моделей"
     match: any
     rules:
       - type: contains
         value: "first_component"
+      - type: contains
+        value: "peak_model"
+      - type: contains
+        value: "feature_peak"
 
-  "Peaks":
+  "CIR peaks":
+    title_ru: "Пики CIR"
     match: any
     rules:
       - type: contains
         value: "peak"
 
-  "Key Generation":
-    match: any
-    rules:
-      - type: contains
-        value: "key_generation"
-      - type: contains
-        value: "keygen"
-
-  "Scene & Materials":
+  "Scenes and materials":
+    title_ru: "Сцены и материалы"
     match: any
     rules:
       - type: contains
@@ -113,13 +127,17 @@ categories:
       - type: contains
         value: "position"
 
-  "CIR Analysis":
+  "CIR data":
+    title_ru: "Данные CIR"
     match: any
     rules:
       - type: contains
         value: "cir"
+      - type: contains
+        value: "wiworld_restore"
 
   "Visualization":
+    title_ru: "Визуализация"
     match: any
     rules:
       - type: contains

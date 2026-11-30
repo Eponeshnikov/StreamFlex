@@ -20,6 +20,7 @@ from utils import (
     logger_init,
 )
 from utils.agent_session import is_agent_session
+from utils.i18n import tr
 from utils.logs import archive_current_log
 from widget_manager import WidgetManager
 
@@ -958,9 +959,9 @@ def main():
     st.session_state.setdefault(
         "timestemp", datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
     )
-    st.set_page_config(page_title="Dynamic Plugin System", layout="wide")
+    st.set_page_config(page_title="StreamFlex", layout="wide")
 
-    st.title("🎛️ StreamFlex")
+    st.title("StreamFlex")
 
     # Initialize managers with logging
     try:
@@ -988,6 +989,11 @@ def main():
             section = st.segmented_control(
                 "Workspace", ("Run", "Snapshots", "Storage"),
                 default="Run", key="workspace_sidebar_section",
+                format_func=lambda value: {
+                    "Run": tr("Run", "Запуск"),
+                    "Snapshots": tr("Snapshots", "Снимки"),
+                    "Storage": tr("Storage", "Хранилище"),
+                }[value],
             ) or "Run"
             if section == "Snapshots":
                 snapshot_management_ui(state_mgr, data_mgr, widget_mgr)
@@ -1003,20 +1009,32 @@ def main():
         ):
             rerun_bttn()
 
+    if not agent and not st.session_state.get("selected_plugins"):
+        st.caption(tr("Tools for radio-channel simulation, CIR analysis and key generation.", "Рабочая среда для моделирования радиоканалов, анализа CIR и экспериментов с генерацией ключей."))
+        base = str(st.get_option("server.baseUrlPath") or "").strip("/")
+        prefix = f"/{base}/" if base else "/"
+        paths = st.session_state.get("_navigation_paths", ())
+        with st.container(horizontal=True):
+            if "cir_lab" in paths:
+                st.link_button(tr("Compare measurements and simulation", "Сравнить измерение и модель"), f"{prefix}cir_lab?tab=comparison")
+                st.link_button(tr("Browse measured CIRs", "Открыть измеренные CIR"), f"{prefix}cir_lab?tab=datasets")
+            if "key_generation" in paths:
+                st.link_button(tr("Key generation", "Генерация ключей"), f"{prefix}key_generation")
+        st.markdown(tr("**Processing chain**", "**Цепочка обработки**"))
     # Plugin Selection
     available_plugins = list(plugin_mgr.available_plugin_paths())
     selected_plugins = st.multiselect(
-        "🔌 Select Active Plugins",
+        tr("Processing plugins", "Плагины цепочки"),
         available_plugins,
         key="selected_plugins",
-        help="Select multiple plugins to activate them",
+        help=tr("Select tools for your own simulation or processing workflow.", "Выберите инструменты для собственного сценария моделирования или обработки."),
     )
 
     # Plugin Execution
     try:
         if selected_plugins and not _wait_for_detached_run():
             plugin_mgr.load_plugins(selected_plugins)
-            st.subheader("🚀 Active Plugins")
+            st.subheader(tr("Active plugins", "Активные плагины"))
             for plugin_name in selected_plugins:
                 with st.container():
                     plugin = plugin_mgr.plugins.get(plugin_name)
@@ -1042,10 +1060,6 @@ def main():
                     else:
                         st.error(f"Plugin unavailable: {plugin_name}")
             toc.generate()
-        elif not selected_plugins:
-            st.info(
-                "ℹ️ No plugins selected. Choose plugins from the dropdown above."
-            )
     finally:
         # Must run even when the script is interrupted: otherwise the trigger
         # stays latched and every later rerun regenerates everything.

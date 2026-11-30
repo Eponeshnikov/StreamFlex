@@ -13,6 +13,7 @@ from utils import (
     release_scene_memory,
     sweep_orphaned_joblib_folders,
 )
+from utils.i18n import language_picker, tr
 from utils.memmap_scratch import PRIVATE_MEMMAP_DIR
 from utils.storage import all_tmp_dirs
 from utils.workers import sweep_orphaned_process_dirs
@@ -118,15 +119,16 @@ def switch_to_canonical_page(page: st.Page, defaults: dict[str, str]) -> None:
 
 # --- Main Application Logic ---
 
-# Load the configuration from the YAML file
+# Select the locale before navigation and page widgets are built.
+language_picker()
 config = load_config()
 
-# Initialize the pages dictionary with a static "App" page
+# Initialize the pages dictionary with a default page
 pages = {
-    "App": [
+    tr("Home", "Главная"): [
         st.Page(
             "streamflex_app.py",
-            title="StreamFlex",
+            title=tr("Overview", "Обзор"),
             icon=":material/hub:",
             default=True,
             url_path="",
@@ -136,9 +138,10 @@ pages = {
 
 if config and "categories" in config:
     # Dynamically add keys for each configured category and a default "Resources" category
-    for category in config["categories"]:
-        pages[category] = []
-    pages["Resources"] = []
+    for category, details in config["categories"].items():
+        pages[tr(category, details.get("title_ru", category))] = []
+    resources = tr("Tools", "Инструменты")
+    pages[resources] = []
 
     # Get the list of files from the 'pages' directory
     try:
@@ -190,10 +193,12 @@ if config and "categories" in config:
         ):
             page_path = f"pages/{filename}"
             options = page_options.get(filename, {})
+            title = options.get("title", format_title(filename))
             page = st.Page(
                 page_path,
-                title=options.get("title", format_title(filename)),
+                title=tr(title, options.get("title_ru", title)),
                 icon=options.get("icon"),
+                visibility=options.get("visibility", "visible"),
                 url_path=options.get("url_path") or os.path.splitext(filename)[0],
             )
 
@@ -203,10 +208,10 @@ if config and "categories" in config:
                 rules = details.get("rules", [])
                 match_type = details.get("match", "all")
                 if check_file_match(filename, rules, match_type):
-                    matched_category = category
+                    matched_category = tr(category, details.get("title_ru", category))
                     break  # Stop at the first matching category
 
-            section = pages[matched_category or "Resources"]
+            section = pages[matched_category or resources]
             section.append(page)
             for alias, query in options.get("aliases", {}).items():
                 section.append(st.Page(
@@ -218,6 +223,9 @@ if config and "categories" in config:
 
 # Remove any empty categories before displaying the navigation
 final_pages = {category: pgs for category, pgs in pages.items() if pgs}
+st.session_state["_navigation_paths"] = {
+    page.url_path for section in final_pages.values() for page in section
+}
 
 # Create and run the navigation
 if final_pages:

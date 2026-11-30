@@ -40,6 +40,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.i18n import tr
+
 try:
     from streamlit.elements.lib.layout_utils import Width
 except ImportError:
@@ -1993,7 +1995,7 @@ def _run_manual_mode(combined: pd.DataFrame) -> None:
 
 def main() -> None:
     st.set_page_config(page_title="CSV Plot Editor", layout="wide")
-    st.title("CSV Plot Editor v3")
+    st.title(tr("CSV Plot Editor v3", "Редактор графиков CSV"))
     st.markdown(
         "Upload CSV files exported from **Parameter Sweep Analyzer**, "
         "rename configs, pick a chart type, and render.  \n"

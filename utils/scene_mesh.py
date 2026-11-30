@@ -735,10 +735,12 @@ def scene_display_controls(
         # `merge_shapes=True` replaces every shape name with `no-name-N`,
         # so there is nothing left to sort into layers. Say so instead of
         # offering a filter with one bucket in it.
-        host.caption(
-            "Layer filter needs a scene loaded with `merge_shapes=False` "
-            "— this one has no per-shape names left."
-        )
+        from utils.i18n import tr
+
+        host.caption(tr(
+            "This scene has merged geometry. Individual layers are unavailable.",
+            "Геометрия сцены объединена. Отдельные слои недоступны.",
+        ))
         hidden: list = []
     else:
         if hide_key not in st.session_state:

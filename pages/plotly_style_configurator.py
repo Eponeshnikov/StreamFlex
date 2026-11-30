@@ -9,6 +9,7 @@ import streamlit as st
 
 from utils import file_input, unflatten_dict
 from utils.charts import plotly_chart
+from utils.i18n import tr
 
 # --- CONSTANTS & DEFAULTS ---
 FONTS = [
@@ -268,7 +269,7 @@ def get_demo_plots():
 
 # --- MAIN APP ---
 st.set_page_config(layout="wide")
-st.title("🎨 Advanced Plotly Config Generator")
+st.title(tr("🎨 Advanced Plotly Config Generator", "Настройки графиков Plotly"))
 
 # --- DEFINITIVE STATE INITIALIZATION (RUNS ONCE PER SESSION) ---
 if "themes" not in st.session_state:
