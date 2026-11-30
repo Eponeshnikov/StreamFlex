@@ -61,7 +61,7 @@ A flexible application framework with plugin support, state snapshots, and dynam
 
 1. **Start the application**
    ```bash
-   streamlit run app.py
+   python streamflex_server.py
    ```
 
 2. **Plugin Dashboard**
@@ -103,7 +103,7 @@ Existing measurements, scenes, models, results and tracing caches can be copied 
 Run from the project root.
 
 ```bash
-uv run --no-sync streamlit run app.py
+uv run --no-sync python streamflex_server.py
 ```
 
 [Core documentation](docs/README.md) · [Pages documentation](pages/docs/README.md) · [Research](research/README.md)

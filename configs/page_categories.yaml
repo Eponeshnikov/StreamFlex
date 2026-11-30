@@ -21,22 +21,33 @@ exclude:
   - "model_contract.py"
   - "peak_windows.py"
   - "peaks_processing_worker.py"
+  - "private_cir_correlation.py"
+  - "private_cir_dataset_explorer.py"
+  - "private_cir_ray_analysis.py"
+  - "private_cir_room_1405_rt_vs_vna.py"
   - "private_viz_configs.py"
   - "resultsaver_paths.py"
 
 pages:
   private_cir_comparison.py:
-    title: "CIR comparison"
-    url_path: "cir_comparison"
+    title: "CIR Lab"
+    url_path: "cir_lab"
     icon: ":material/stacked_line_chart:"
+    replaces:
+      - "private_cir_correlation.py"
+      - "private_cir_dataset_explorer.py"
+      - "private_cir_ray_analysis.py"
+      - "private_cir_room_1405_rt_vs_vna.py"
+    aliases:
+      cir_comparison: {tab: comparison}
+      private_cir_correlation: {tab: correlation}
+      private_cir_dataset_explorer: {tab: datasets}
+      private_cir_ray_analysis: {tab: rays}
+      private_cir_room_1405_rt_vs_vna: {tab: rt_vna}
   private_wiworld_restore.py:
     title: "Restore WiWorld"
     url_path: "wiworld_restore"
     icon: ":material/folder_open:"
-  private_cir_correlation.py: {title: "CIR Correlation", icon: ":material/scatter_plot:"}
-  private_cir_dataset_explorer.py: {title: "CIR Dataset Explorer", icon: ":material/dataset:"}
-  private_cir_ray_analysis.py: {title: "CIR Ray Analysis", icon: ":material/timeline:"}
-  private_cir_room_1405_rt_vs_vna.py: {title: "Room 1405 RT vs VNA", icon: ":material/compare_arrows:"}
   private_feature_peak_importance.py: {title: "Feature Peak Importance", icon: ":material/bar_chart:"}
   private_first_component_dataset.py: {title: "First Component Dataset", icon: ":material/dataset:"}
   private_first_component_model_train.py: {title: "First Component Model Train", icon: ":material/model_training:"}

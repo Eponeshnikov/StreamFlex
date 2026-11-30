@@ -31,7 +31,7 @@ import re
 import shutil
 import tempfile
 import time
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import streamlit as st
@@ -58,7 +58,13 @@ RENDERERS = ("Plotly", "three.js")
 DEFAULT_RENDERER = "three.js"
 
 
-def renderer_control(key: str, container=None, help: str | None = None) -> str:
+def renderer_control(
+    key: str,
+    container=None,
+    help: str | None = None,
+    *,
+    persist_state: Literal["page", "session"] | None = None,
+) -> str:
     """The Plotly / three.js choice, as a segmented control."""
     host = container if container is not None else st
     value = host.segmented_control(
@@ -66,6 +72,7 @@ def renderer_control(key: str, container=None, help: str | None = None) -> str:
         RENDERERS,
         default=DEFAULT_RENDERER,
         key=key,
+        persist_state=persist_state,
         help=help
         or (
             "Plotly: the usual chart, light scenes only (land cover, frames and "

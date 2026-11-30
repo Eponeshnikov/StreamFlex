@@ -4,6 +4,9 @@ escaping that folder."""
 
 import os
 
+from streamlit.testing.v1 import AppTest
+
+import streamflex_app
 from streamflex_app import delete_plugin_outputs, list_plugin_outputs
 
 
@@ -84,3 +87,49 @@ def test_delete_plugin_outputs_refuses_paths_outside_plugin_root(tmp_path):
     assert len(errors) == 2 and all("skipped" in e for e in errors)
     assert keep.exists()
     assert os.path.isdir(plugin_root)
+
+
+def test_cleanup_skips_linked_plugin_directories(tmp_path):
+    plugin_root, keep = _make_tree(tmp_path)
+    alias = tmp_path / "output_data" / "plugins" / "alias"
+    alias.symlink_to(keep.parent, target_is_directory=True)
+
+    assert "alias" not in list_plugin_outputs(plugin_root)
+    removed, freed, errors = delete_plugin_outputs(
+        [str(alias / keep.name)], plugin_root
+    )
+    assert not removed and not freed and errors
+    assert keep.exists()
+
+
+def test_cleanup_requires_name_for_the_current_selection(monkeypatch):
+    first = "/project/output_data/plugins/receiver/run"
+    second = "/data/output_data/plugins/receiver/run"
+    deleted = []
+    monkeypatch.setattr(
+        streamflex_app,
+        "list_plugin_outputs",
+        lambda: {"receiver": [("run", first, 1024), ("run", second, 1024)]},
+    )
+
+    def delete(paths):
+        deleted.extend(paths)
+        return paths, 1024, []
+
+    monkeypatch.setattr(streamflex_app, "delete_plugin_outputs", delete)
+    app = AppTest.from_string(
+        "from streamflex_app import plugin_output_cleanup_ui\n"
+        "plugin_output_cleanup_ui()"
+    ).run()
+    app.multiselect[0].set_value([first]).run()
+    assert app.button[0].disabled
+    app.text_input[0].set_value("wrong").run()
+    assert app.button[0].disabled
+    app.text_input[0].set_value("receiver").run()
+    assert not app.button[0].disabled
+    app.multiselect[0].set_value([second]).run()
+    assert app.button[0].disabled and not deleted
+    app.text_input[0].set_value("receiver").run()
+    app.button[0].click().run()
+    assert deleted == [second]
+    assert not app.exception

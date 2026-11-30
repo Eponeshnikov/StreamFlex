@@ -9,7 +9,7 @@ uv pip check
 ./run_streamlit.sh
 ```
 
-Для запуска без tmux используйте `uv run --no-sync streamlit run app.py`.
+Для запуска без tmux используйте `uv run --no-sync python streamflex_server.py`.
 Для CPU-трассировки на Fedora задайте `DRJIT_LIBLLVM_PATH` из системной
 установки LLVM. Штатный скрипт делает это автоматически.
 

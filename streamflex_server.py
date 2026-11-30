@@ -1,20 +1,41 @@
 """Serve one Streamlit runtime on loopback and the selected LAN address."""
 
-import argparse
 import re
 import socket
 from contextlib import ExitStack
 from ipaddress import IPv4Address
 from pathlib import Path
 
+import click
 import streamlit as st
 import uvicorn
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+from streamlit.runtime.pages_manager import PagesManager
+from streamlit.web.bootstrap import load_config_options
+from streamlit.web.cli import configurator_options
 
 from project_paths import data_path_candidates
 
 LOOPBACK = "127.0.0.1"
+
+
+class _StreamFlexServer(uvicorn.Server):
+    def __init__(self, config: uvicorn.Config, base_url: str) -> None:
+        super().__init__(config)
+        self.base_url = base_url.strip("/")
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets=sockets)
+        if not self.started or not sockets:
+            return
+
+        scheme = "https" if self.config.is_ssl else "http"
+        suffix = f"/{self.base_url}" if self.base_url else ""
+        for listener in sockets:
+            address, port = listener.getsockname()
+            label = "Local URL" if address == LOOPBACK else "Network URL"
+            print(f"  {label}: {scheme}://{address}:{port}{suffix}", flush=True)
 
 
 def restrict_agent_api(app: ASGIApp, base_url: str) -> ASGIApp:
@@ -45,8 +66,11 @@ def serve(lan_address: IPv4Address) -> None:
         re.compile(r".+\.pkl\.store\.tmp(?P<pid>[1-9][0-9]*)"),
     )
     port = int(st.get_option("server.port"))
+    base_url = st.get_option("server.baseUrlPath")
     script = Path(__file__).resolve().with_name("app.py")
-    app = restrict_agent_api(st.App(script), st.get_option("server.baseUrlPath"))
+    # A cold deep link must run app.py before any page in the registry.
+    PagesManager.uses_pages_directory = False
+    app = restrict_agent_api(st.App(script), base_url)
     config = uvicorn.Config(
         app,
         proxy_headers=False,
@@ -60,13 +84,18 @@ def serve(lan_address: IPv4Address) -> None:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((address, port))
             listeners.append(listener)
-        uvicorn.Server(config).run(sockets=listeners)
+        _StreamFlexServer(config, base_url).run(sockets=listeners)
+
+
+@click.command(help=__doc__)
+@click.argument("lan_address", type=IPv4Address, default=LOOPBACK)
+@configurator_options
+def main(lan_address: IPv4Address, **flag_options: object) -> None:
+    if lan_address.is_unspecified:
+        raise click.BadParameter("Select a single LAN address", param_hint="lan_address")
+    load_config_options(flag_options)
+    serve(lan_address)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("lan_address", type=IPv4Address)
-    args = parser.parse_args()
-    if args.lan_address.is_unspecified:
-        parser.error("Select a single LAN address")
-    serve(args.lan_address)
+    main()

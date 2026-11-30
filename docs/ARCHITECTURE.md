@@ -19,7 +19,7 @@ the wireless domain lives entirely inside the individual plugins and pages.
 
 ```bash
 uv sync --all-groups --all-extras
-uv run --no-sync streamlit run app.py
+uv run --no-sync python streamflex_server.py
 ./run_streamlit.sh            # preferred: runs inside tmux + a memory-capped systemd scope
 ./kill_streamlit.sh           # stop it
 ```

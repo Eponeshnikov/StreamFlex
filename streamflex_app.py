@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import time
@@ -246,11 +247,13 @@ def list_plugin_outputs(roots=PLUGIN_OUTPUT_ROOTS):
             continue
         for plugin_name in os.listdir(root):
             plugin_dir = os.path.join(root, plugin_name)
-            if not os.path.isdir(plugin_dir):
+            if os.path.islink(plugin_dir) or not os.path.isdir(plugin_dir):
                 continue
             entries = collected.setdefault(plugin_name, [])
             for entry_name in os.listdir(plugin_dir):
                 entry_path = os.path.join(plugin_dir, entry_name)
+                if os.path.islink(entry_path):
+                    continue
                 try:
                     size = (
                         get_dir_size(entry_path)
@@ -287,15 +290,22 @@ def delete_plugin_outputs(paths, roots=PLUGIN_OUTPUT_ROOTS):
     if isinstance(roots, str):
         roots = (roots,)
     roots_abs = [os.path.abspath(root) for root in roots]
+    bounds = [(root, os.path.realpath(root)) for root in roots_abs]
     removed, errors = [], []
     freed = 0
 
     def _inside_a_root(path_abs):
-        for root_abs in roots_abs:
-            if path_abs == root_abs:
-                return False  # the root itself is never a deletable entry
+        if os.path.islink(path_abs):
+            return False
+        path_real = os.path.realpath(path_abs)
+        for root_abs, root_real in bounds:
+            if path_abs == root_abs or path_real == root_real:
+                continue
             try:
-                if os.path.commonpath([root_abs, path_abs]) == root_abs:
+                if (
+                    os.path.commonpath([root_abs, path_abs]) == root_abs
+                    and os.path.commonpath([root_real, path_real]) == root_real
+                ):
                     return True
             except ValueError:
                 continue
@@ -351,11 +361,8 @@ def plugin_output_cleanup_ui():
         st.info(f"'{plugin_choice}' has no output files.")
         return
 
-    labels = {
-        f"{name} — {format_size(size)}": path for name, path, size in entries
-    }
     sizes = {
-        f"{name} — {format_size(size)}": size for name, _, size in entries
+        path: size for _, path, size in entries
     }
 
     select_all = st.checkbox(
@@ -363,22 +370,31 @@ def plugin_output_cleanup_ui():
         key="plugin_output_cleanup_all",
     )
     if select_all:
-        chosen = list(labels)
+        selected_paths = list(sizes)
     else:
-        chosen = st.multiselect(
+        selected_paths = st.multiselect(
             "Runs (newest first)",
-            list(labels),
+            list(sizes),
+            format_func=lambda path: f"{path} — {format_size(sizes[path])}",
             key="plugin_output_cleanup_runs",
         )
 
-    selected_paths = [labels[label] for label in chosen]
-    selected_size = sum(sizes[label] for label in chosen)
+    selected_size = sum(sizes[path] for path in selected_paths)
+    confirmed = False
+    if selected_paths:
+        selection_id = hashlib.sha256(
+            "\0".join(sorted(selected_paths)).encode()
+        ).hexdigest()
+        confirmed = st.text_input(
+            f"Type {plugin_choice!r} to confirm deletion",
+            key=f"plugin_output_cleanup_confirm_{selection_id}",
+        ) == plugin_choice
 
     if st.button(
         f"🗑️ Delete selected ({format_size(selected_size)})",
         key="plugin_output_cleanup_delete",
-        disabled=not selected_paths,
-    ):
+        disabled=not confirmed,
+    ) and confirmed:
         removed, freed, errors = delete_plugin_outputs(selected_paths)
         if removed:
             st.success(

@@ -1,5 +1,6 @@
 import os
 import tomllib
+from functools import partial
 
 import streamlit as st
 import yaml  # Required to parse the config file
@@ -108,6 +109,13 @@ def check_file_match(filename, rules, match_type):
     return False
 
 
+def switch_to_canonical_page(page: st.Page, defaults: dict[str, str]) -> None:
+    query = {key: st.query_params.get_all(key) for key in st.query_params}
+    for key, value in defaults.items():
+        query.setdefault(key, [value])
+    st.switch_page(page, query_params=query)
+
+
 # --- Main Application Logic ---
 
 # Load the configuration from the YAML file
@@ -116,7 +124,13 @@ config = load_config()
 # Initialize the pages dictionary with a static "App" page
 pages = {
     "App": [
-        st.Page("streamflex_app.py", title="StreamFlex", icon=":material/hub:"),
+        st.Page(
+            "streamflex_app.py",
+            title="StreamFlex",
+            icon=":material/hub:",
+            default=True,
+            url_path="",
+        ),
     ],
 }
 
@@ -152,6 +166,10 @@ if config and "categories" in config:
             ):
                 raise ValueError("Expected an array of page names under 'private'")
             private_pages = set(names)
+            private_pages.update(
+                name for name, options in page_options.items()
+                if private_pages.intersection(options.get("replaces", []))
+            )
         except (OSError, ValueError) as error:
             st.error(f"Cannot read the private page selection: {error}")
 
@@ -176,7 +194,7 @@ if config and "categories" in config:
                 page_path,
                 title=options.get("title", format_title(filename)),
                 icon=options.get("icon"),
-                url_path=options.get("url_path"),
+                url_path=options.get("url_path") or os.path.splitext(filename)[0],
             )
 
             matched_category = None
@@ -188,11 +206,15 @@ if config and "categories" in config:
                     matched_category = category
                     break  # Stop at the first matching category
 
-            # Add the page to the matched category or to "Resources" as a fallback
-            if matched_category:
-                pages[matched_category].append(page)
-            else:
-                pages["Resources"].append(page)
+            section = pages[matched_category or "Resources"]
+            section.append(page)
+            for alias, query in options.get("aliases", {}).items():
+                section.append(st.Page(
+                    partial(switch_to_canonical_page, page, query),
+                    title=page.title,
+                    url_path=alias,
+                    visibility="hidden",
+                ))
 
 # Remove any empty categories before displaying the navigation
 final_pages = {category: pgs for category, pgs in pages.items() if pgs}

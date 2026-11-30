@@ -1,12 +1,69 @@
 """The browser listener never serves Agent API routes."""
 
 import asyncio
+import socket
+from ipaddress import IPv4Address
+from unittest.mock import Mock
 
 import pytest
+import uvicorn
+from click.testing import CliRunner
 from starlette.responses import PlainTextResponse
 from starlette.types import Message, Receive, Scope, Send
 
-from streamflex_server import LOOPBACK, restrict_agent_api
+import streamflex_server
+from streamflex_server import LOOPBACK, _StreamFlexServer, restrict_agent_api
+
+
+def test_launcher_keeps_streamlit_environment_options(monkeypatch):
+    load_options = Mock()
+    serve = Mock()
+    monkeypatch.setattr(streamflex_server, "load_config_options", load_options)
+    monkeypatch.setattr(streamflex_server, "serve", serve)
+    result = CliRunner().invoke(
+        streamflex_server.main,
+        env={"STREAMLIT_SERVER_PORT": "18401", "STREAMLIT_SERVER_BASE_URL_PATH": "lab"},
+    )
+    assert result.exit_code == 0, result.output
+    assert load_options.call_args.args[0]["server_port"] == 18401
+    assert load_options.call_args.args[0]["server_baseUrlPath"] == "lab"
+    serve.assert_called_once_with(IPv4Address(LOOPBACK))
+
+
+@pytest.mark.parametrize(
+    "started, certfile, base_url, suffix",
+    [
+        (True, None, "", ""),
+        (True, "cert.pem", "/lab/", "/lab"),
+        (False, None, "", ""),
+    ],
+)
+def test_startup_reports_bound_urls(
+    monkeypatch, capsys, started, certfile, base_url, suffix
+):
+    async def startup(server, sockets=None):
+        assert capsys.readouterr().out == ""
+        server.started = started
+
+    monkeypatch.setattr(uvicorn.Server, "startup", startup)
+    local = Mock(spec=socket.socket)
+    local.getsockname.return_value = (LOOPBACK, 18401)
+    network = Mock(spec=socket.socket)
+    network.getsockname.return_value = ("192.168.11.167", 18401)
+
+    config = uvicorn.Config(PlainTextResponse("ok"), ssl_certfile=certfile)
+    server = _StreamFlexServer(config, base_url)
+    asyncio.run(server.startup([local, network]))
+
+    scheme = "https" if certfile else "http"
+    assert capsys.readouterr().out.splitlines() == (
+        [
+            f"  Local URL: {scheme}://127.0.0.1:18401{suffix}",
+            f"  Network URL: {scheme}://192.168.11.167:18401{suffix}",
+        ]
+        if started
+        else []
+    )
 
 
 @pytest.mark.parametrize(

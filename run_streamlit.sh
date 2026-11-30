@@ -50,11 +50,7 @@ else
             | sort -rn | awk -v cap=$((640 * 1024 * 1024)) '{t += $2; if (t > cap) print $3}' \
             | xargs -r rm -f --
     fi
-    if [[ -n "$LAN_ADDRESS" ]]; then
-        COMMAND=("$ROOT/.venv/bin/python" "$ROOT/streamflex_server.py" "$LAN_ADDRESS")
-    else
-        COMMAND=("$ROOT/.venv/bin/streamlit" run "$ROOT/app.py")
-    fi
+    COMMAND=("$ROOT/.venv/bin/python" "$ROOT/streamflex_server.py" "${LAN_ADDRESS:-127.0.0.1}")
     printf -v launch '%q ' env "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" \
         "DRJIT_LIBLLVM_PATH=${DRJIT_LIBLLVM_PATH:-}" "VIRTUAL_ENV=$ROOT/.venv" \
         "PATH=$ROOT/.venv/bin:$PATH" systemd-run --user --scope --collect \
