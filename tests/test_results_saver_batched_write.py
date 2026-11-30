@@ -407,18 +407,14 @@ def test_expansion_factor_matches_what_tolist_costs():
     assert saver.LIST_EXPANSION_FACTOR >= measured * 0.9
 
 
-def test_a_row_of_python_lists_is_invisible_to_the_array_measure():
+def test_save_as_object_keeps_arrays_visible_to_the_batch_planner():
     import numpy as np
 
     import plugins.ResultsSaverPlugin.plugin as saver
     from utils import payload_array_bytes
 
-    # This is the regression that killed two runs. "Save as object" turns
-    # every 1-D array into a Python list inside `_build_rows`, i.e. before
-    # anything downstream measures the batch — so counting ndarrays reports
-    # a row that costs hundreds of megabytes as weighing nothing, and the
-    # planner takes the ceiling. Measured: 0.0 MiB by the array walk
-    # against 310.8 MiB of resident memory for one 76 MiB array.
+    # Converting a 1-D array to a Python list before planning hid its
+    # allocation from the array walk. Preserve the array through planning.
     a = np.zeros(100_000, dtype=np.float32)
     row = {
         "x.results": saver.SaveResultsPlugin.convert_complex(
@@ -426,11 +422,8 @@ def test_a_row_of_python_lists_is_invisible_to_the_array_measure():
         )
     }
 
-    assert isinstance(row["x.results"], list)
-    assert payload_array_bytes(row) == 0, (
-        "the array measure now sees lists — the RSS measurement may no "
-        "longer be needed, but check before removing it"
-    )
+    assert row["x.results"] is a
+    assert payload_array_bytes(row) == a.nbytes
 
 
 def test_resident_memory_is_readable_here():

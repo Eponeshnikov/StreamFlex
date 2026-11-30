@@ -604,7 +604,7 @@ class SlenderPartTest(unittest.TestCase):
     def test_building_part_no_is_not_a_part(self):
         built = build_building(
             [self.SPIRE],
-            {"building": "tower", "building:part": "no", "height": "12"},
+            {"building": "shed", "building:part": "no", "height": "12"},
             0.0,
             self.OPTIONS,
         )
