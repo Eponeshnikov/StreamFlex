@@ -57,10 +57,12 @@ class _CacheWriter:
         self.bytes_written = 0
 
     def write(self, data):
-        self.bytes_written += len(data)
-        if self.bytes_written > _CACHE_MAX_BYTES:
-            raise _CacheSizeLimit
-        return self.stream.write(data)
+        # Pickle protocol 5 can pass an array as a PickleBuffer.
+        with memoryview(data) as buffer:
+            self.bytes_written += buffer.nbytes
+            if self.bytes_written > _CACHE_MAX_BYTES:
+                raise _CacheSizeLimit
+            return self.stream.write(buffer)
 
 
 def _prune_file_cache(folder):

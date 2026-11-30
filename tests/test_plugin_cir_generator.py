@@ -1198,6 +1198,22 @@ class _Logger:
         self.lines.append(str(message))
 
 
+@pytest.mark.parametrize(
+    ("reason", "retry"),
+    [
+        ("TypeError: object of type 'pickle.PickleBuffer' has no len()", False),
+        ("MemoryError: out of memory while allocating host array", False),
+        ("RuntimeError: CUDA_ERROR_OUT_OF_MEMORY", True),
+        ("OutOfMemoryError: CUDA out of memory", True),
+        ("RuntimeError: dr.while_loop(): encountered an exception (see above)", True),
+        ("RuntimeError: dr.if_stmt(): encountered an exception (see above)", True),
+    ],
+)
+def test_solver_vram_retry_only_for_possible_gpu_memory_failures(reason, retry):
+    module = _load_cir_plugin_module()
+    assert module._solver_vram.should_retry_solver_memory(reason) is retry
+
+
 def test_reclaim_returns_at_once_when_nothing_was_released(monkeypatch):
     module = _load_cir_plugin_module()
     reads = []

@@ -18,6 +18,29 @@ from utils.memmap_scratch import PRIVATE_MEMMAP_DIR
 from utils.workers import sweep_orphaned_process_dirs
 
 
+@pytest.mark.parametrize("keep_entry", [True, False])
+def test_cache_streams_numpy_buffers_with_byte_limit(tmp_path, monkeypatch, keep_entry):
+    from utils import cache
+
+    values = np.arange(65536, dtype=np.float32).reshape(256, 256)
+    calls = []
+
+    def generate():
+        calls.append(True)
+        return values
+
+    limit = values.nbytes + 4096 if keep_entry else values.nbytes - 1
+    monkeypatch.setattr(cache, "_CACHE_MAX_BYTES", limit)
+    cached = cache_result(cache_dir=tmp_path)(generate)
+    np.testing.assert_array_equal(cached(), values)
+    np.testing.assert_array_equal(cached(), values)
+    assert len(calls) == (1 if keep_entry else 2)
+    entries = list(tmp_path.iterdir())
+    assert len(entries) == int(keep_entry)
+    if keep_entry:
+        assert values.nbytes < entries[0].stat().st_size <= limit
+
+
 def test_large_array_uses_a_stable_versioned_cache_key(tmp_path):
     def generate():
         pass
