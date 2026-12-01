@@ -849,6 +849,7 @@ def _wait_for_detached_run():
 
 
 def global_trigger_onclick():
+    st.session_state.pop("_streamflex_run_links", None)
     st.session_state["global_trigger"] = True
     st.session_state["timestemp"] = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
 
@@ -856,6 +857,8 @@ def global_trigger_onclick():
 def global_trigger():
     """Styled global trigger with visual feedback and enhanced UI"""
     st.markdown("### ⚡ Global Control")
+    if snapshot := st.session_state.get("_snapshot_loaded_for_run"):
+        st.caption(tr(f"Loaded snapshot · {snapshot}", f"Загруженный снимок · {snapshot}"))
 
     if st.button(
         "Execute Global Trigger",
@@ -924,6 +927,9 @@ def snapshot_management_ui(state_mgr, data_mgr, widget_mgr):
                         st.session_state.selected_plugins = (
                             selected_plugins
                         )
+                        st.session_state["_snapshot_loaded_for_run"] = selected_snapshot
+                        st.session_state["_snapshot_show_run"] = True
+                        st.session_state.pop("_streamflex_run_links", None)
                         logger.info(
                             f"Loaded snapshot: {selected_snapshot}"
                         )
@@ -984,8 +990,11 @@ def main():
         autoresume_state(state_mgr, data_mgr, widget_mgr)
 
     # Sidebar Section
+    run_controls = None
     with st.sidebar:
         if not agent:
+            if st.session_state.pop("_snapshot_show_run", False):
+                st.session_state["workspace_sidebar_section"] = "Run"
             section = st.segmented_control(
                 "Workspace", ("Run", "Snapshots", "Storage"),
                 default="Run", key="workspace_sidebar_section",
@@ -1000,7 +1009,9 @@ def main():
             elif section == "Storage":
                 cache_management_ui()
             else:
-                global_trigger()
+                run_controls = st.empty()
+                if st.session_state["global_trigger"]:
+                    run_controls.info(tr("Running pipeline…", "Цепочка выполняется…"))
         toc.placeholder(sidebar=True)
         with st.expander(
             "Rerun Control",
@@ -1070,6 +1081,13 @@ def main():
     # anything else below) gets a chance to fail or be interrupted.
     if agent:
         return
+    if run_controls is not None:
+        with run_controls.container():
+            global_trigger()
+            if links := st.session_state.get("_streamflex_run_links"):
+                st.markdown(tr("**Run outputs**", "**Результаты запуска**"))
+                for url, label in links.items():
+                    st.link_button(label, url, key=f"run_output_{url}")
     autosave_state(state_mgr, data_mgr, widget_mgr)
 
     # Enhanced Debug Section

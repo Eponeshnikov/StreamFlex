@@ -87,6 +87,14 @@ class WidgetManager:
             plugin_name, {}
         ).get(widget_key, default)
 
+    def claim_restored_widget(self, plugin_name, widget_key):
+        pending = st.session_state.get("_widget_restore_pending", set())
+        key = (plugin_name, widget_key)
+        if key not in pending:
+            return False
+        pending.remove(key)
+        return True
+
     def load_widget_state(self, plugin_name, widget_key, default=None):
         """
         Load widget state with existence checking.
@@ -223,6 +231,12 @@ class WidgetManager:
                 for plugin_name in (
                     set(state) | set(st.session_state.widget_states)
                 )
+            }
+            st.session_state["_widget_restore_pending"] = {
+                (plugin_name, name)
+                for values in (st.session_state.widget_states, state)
+                for plugin_name, widgets in values.items()
+                for name in widgets
             }
             st.session_state.widget_states = state.copy()
             # Clear current_value so widgets re-read from imported widget_states

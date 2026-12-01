@@ -256,6 +256,35 @@ class Plugin:
             }
         else:
             widget_params = {**kwargs, "key": full_key}
+        if widget_manager.claim_restored_widget(self.get_name(), widget_name):
+            widget_kind = getattr(widget_type, "__name__", "")
+            # A restored default reuses the widget's frontend ID. Publish
+            # the restored value explicitly so the next browser event cannot
+            # send back the value from before the snapshot was loaded.
+            if value_param == "index" and widget_kind in {"selectbox", "radio"}:
+                options = list(kwargs.get("options", args[1] if len(args) > 1 else ()))
+                if saved_value is None or (
+                    isinstance(saved_value, int) and 0 <= saved_value < len(options)
+                ):
+                    st.session_state[full_key] = None if saved_value is None else options[saved_value]
+                    widget_params.pop(value_param, None)
+            elif value_param in {"value", "default"} and widget_kind in {
+                "checkbox", "toggle", "slider", "select_slider", "number_input",
+                "text_input", "text_area", "color_picker", "multiselect",
+                "segmented_control", "pills",
+            }:
+                multi = (
+                    widget_kind == "multiselect"
+                    or kwargs.get("selection_mode") == "multi"
+                )
+                restored = saved_value
+                if multi and not isinstance(saved_value, (list, tuple)):
+                    restored = [] if saved_value is None else [saved_value]
+                st.session_state[full_key] = restored
+                # Numeric widgets use the supplied value to infer the
+                # input type and whether a slider is a range.
+                if widget_kind not in {"number_input", "slider"}:
+                    widget_params.pop(value_param, None)
         try:
             widget_value = widget_type(*args, **widget_params)
         except TypeError as error:

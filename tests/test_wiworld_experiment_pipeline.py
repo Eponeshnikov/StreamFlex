@@ -1,12 +1,9 @@
 """WiWorld MAT to saved complex CIR and unlabelled peak features."""
 
-from pathlib import Path
-
 import h5py
 import numpy as np
 import pandas as pd
 import polars as pl
-from streamlit.testing.v1 import AppTest
 from testlib import (
     CIR,
     SESSION,
@@ -20,6 +17,7 @@ from testlib import (
 )
 
 from pages.datasets import wiworld
+from pages.experiments import publication
 
 
 def test_wiworld_pipeline(tmp_path, monkeypatch):
@@ -46,12 +44,16 @@ def test_wiworld_pipeline(tmp_path, monkeypatch):
     )
 
     archive = tmp_path / "output_data/plugins/resultsaver/wiworld.parquet"
+    monkeypatch.setattr(publication, "resolve_project_path", lambda name: tmp_path / name)
     state = merge(
         {CIR: {"config_0_model_type": 4},
          SESSION: {"CIR Generator_config_0_wiworld_count": 3}},
         recv_ws(norm="rician_aware", peak_height=0.05),
         saver_ws("optimal_receiver", str(archive), stream=True),
-        {"Save Results Plugin": {"selected_sources": ["cir_generator"]}},
+        {"Save Results Plugin": {
+            "selected_sources": ["cir_generator"],
+            "publish_keygen_dataset": True,
+        }},
     )
     app = run_app(["cir", "pulse", "channel", "receiver", "saver"], state)
     assert_clean(app)
@@ -73,18 +75,7 @@ def test_wiworld_pipeline(tmp_path, monkeypatch):
             to_complex(original).reshape(taps.shape), taps,
         )
 
-    project = Path(__file__).resolve().parents[1]
-    monkeypatch.chdir(tmp_path)
-    peaks = AppTest.from_file(str(project / "pages/private_peaks_processing.py")).run()
-    next(w for w in peaks.number_input if w.label == "Parallel workers").set_value(1)
-    next(w for w in peaks.button if w.label == "Compute").click().run()
-    assert_clean(peaks)
-    preparation = AppTest.from_file(
-        str(project / "pages/private_peak_dataset_preparation.py")
-    ).run()
-    next(w for w in preparation.button if w.label == "Compute").click().run()
-    assert_clean(preparation)
-    dataset = pl.read_parquet(tmp_path / "output_data/dataset/results.parquet")
+    dataset = pl.read_parquet(tmp_path / "output_data/dataset/wiworld.parquet")
     assert sorted(dataset["snapshot_id"].unique()) == [49, 149, 249]
     assert dataset["label"].unique().to_list() == [-1]
     assert dataset["matched_true_delay"].null_count() == dataset.height

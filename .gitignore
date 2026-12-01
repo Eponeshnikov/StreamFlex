@@ -184,8 +184,10 @@ analytics
 !/pages/csv_plot_editor_format.md
 configs/sweep/config_generation.md
 other_docs
+# Scene definitions and meshes are local inputs.
 /sionna-scenes/*
 !/sionna-scenes/README.md
+*.ply
 *.json
 test*
 # Keep test source visible while excluding local results and data fixtures.
