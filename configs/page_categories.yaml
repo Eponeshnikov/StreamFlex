@@ -50,7 +50,13 @@ pages:
       private_cir_correlation: {tab: correlation}
       private_cir_dataset_explorer: {tab: datasets}
       private_cir_ray_analysis: {tab: rays}
-      private_cir_room_1405_rt_vs_vna: {tab: comparison, view: vna}
+      private_cir_room_1405_rt_vs_vna: {tab: rt_vna}
+  private_cir_cross_experiment.py:
+    title: "A/B cross experiment"
+    title_ru: "Эксперимент A/B по кресту"
+    url_path: "cir_cross_experiment"
+    visibility: hidden
+    replaces: ["private_cir_room_1405_rt_vs_vna.py"]
   private_wiworld_restore.py:
     title: "Prepare WiWorld"
     title_ru: "Подготовка WiWorld"
