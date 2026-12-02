@@ -10,6 +10,8 @@
 # Files under pages/ that are import-only modules (shared config/helpers) and
 # must NOT show up as navigation entries.
 exclude:
+  - "docs_canvas.py"
+  - "docs_content.py"
   - "cir_correlation_trajectory.py"
   - "component_visibility.py"
   - "delay_noise.py"
@@ -29,6 +31,11 @@ exclude:
   - "resultsaver_paths.py"
 
 pages:
+  documentation.py:
+    title: "Documentation"
+    title_ru: "Документация"
+    url_path: "documentation"
+    icon: ":material/menu_book:"
   private_cir_comparison.py:
     title: "CIR Lab"
     url_path: "cir_lab"
@@ -80,6 +87,13 @@ pages:
   plotly_style_configurator.py: {title: "Plot styling", title_ru: "Настройка графиков", icon: ":material/palette:"}
 
 categories:
+  "Documentation":
+    title_ru: "Документация"
+    match: any
+    rules:
+      - type: contains
+        value: "documentation"
+
   "CIR analysis":
     title_ru: "Анализ CIR"
     match: any
