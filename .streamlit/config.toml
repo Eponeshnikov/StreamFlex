@@ -1,7 +1,7 @@
 [server]
-# Agent sessions can run application actions. Keep this listener on loopback.
-address = "127.0.0.1"
-enableAgentApi = true
+address = "10.116.3.11"
+# The dual-listener launcher explicitly enables the Agent API on loopback.
+enableAgentApi = false
 agentSessionTTL = 180
 agentMaxSessions = 4
 maxUploadSize = 250
@@ -14,6 +14,9 @@ disconnectedSessionTTL = 1800
 # Serves ./static at app/static/: three.js (static/three) and the binary
 # scene meshes the three.js 3D renderer fetches (static/scene3d, generated).
 enableStaticServing = true
+
+[browser]
+serverAddress = "10.116.3.11"
 
 [client]
 # Показывать пункты "Clear cache"/"Rerun" в меню даже при доступе не с localhost
