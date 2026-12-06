@@ -113,3 +113,22 @@ def test_free_space_los_matches_friis(engine, neutral_room, monkeypatch):
     phase = np.angle(amp)
     error = np.angle(np.exp(1j * (phase - expected)))
     assert abs(error) < 0.05
+
+
+def test_witwin_accepts_wiworld_antennas_and_scattering_budget(neutral_room, monkeypatch):
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    if not external.engine_info("WiTwin Channel")["available"]:
+        pytest.skip("WiTwin Channel environment is not installed")
+    tx, rx = (-1.5, -1.0, 1.3), (-0.5, -1.0, 1.3)
+    request = {
+        **_request(neutral_room, "WiTwin Channel", tx, rx),
+        "tx_pattern": "wiworld_horn_3700_analytic",
+        "rx_pattern": "wiworld_omni_3700_analytic",
+        "witwin_scattering_max_paths_per_pair": 65536,
+    }
+    response = external.run_engine("WiTwin Channel", request, timeout=600)
+    amp, _ = _los_row(response)
+    wavelength = 299_792_458.0 / float(request["frequency_hz"])
+    expected = (wavelength / (4 * np.pi)) ** 2 * 10 ** ((10.21 + 0.95) / 10)
+    assert abs(amp) ** 2 == pytest.approx(expected, rel=2e-3)
+    assert response["metadata"]["scattering_max_paths_per_pair"] == 65536

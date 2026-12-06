@@ -273,6 +273,7 @@ def test_rt_engine_switch_keeps_common_and_engine_settings():
     engine = key + "rt_engine_single"
     rays = key + "differt_num_rays_single"
     limit = key + "differt_max_num_candidates_single"
+    scatter_limit = key + "witwin_scattering_max_paths_per_pair_single"
     frequency = key + "frequency_single"
     at.number_input(key=frequency).set_value(3.7e9).run()
     at.selectbox(key=engine).select("DiffeRT").run()
@@ -283,11 +284,16 @@ def test_rt_engine_switch_keeps_common_and_engine_settings():
     at.selectbox(key=engine).select("WiTwin Channel").run()
     assert not any(widget.key == rays for widget in at.number_input)
     assert at.checkbox(key=key + "witwin_coupled_paths_single").value is False
+    assert at.number_input(key=scatter_limit).value == 4096
+    at.number_input(key=scatter_limit).set_value(65536).run()
     at.selectbox(key=engine).select("WiTwin Maxwell").run()
     assert at.number_input(key=key + "maxwell_cell_size_m_single").value == 0
+    assert not any(widget.key == scatter_limit for widget in at.number_input)
     at.selectbox(key=engine).select("DiffeRT").run()
     assert at.number_input(key=rays).value == 12288
     assert at.number_input(key=limit).value == 0
+    at.selectbox(key=engine).select("WiTwin Channel").run()
+    assert at.number_input(key=scatter_limit).value == 65536
     at.selectbox(key=engine).select("Sionna RT").run()
     assert not any(widget.key == rays for widget in at.number_input)
     assert at.number_input(key=frequency).value == 3.7e9
