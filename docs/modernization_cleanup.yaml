@@ -20,7 +20,7 @@ preserve:
     paths:
       - datasets/indoor/room_1405
       - sionna-scenes/measured/indoor
-      - output_data/notes/rt_1405_20261127
+      - output_data/experiments/rt_1405_20261127
       - output_data/plugins/rt_vna
       - output_data/plugins/rt_vna_cross
       - output_data/plugins/resultsaver/g_2.5GHz_gscan.parquet

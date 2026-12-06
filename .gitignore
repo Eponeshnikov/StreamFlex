@@ -182,7 +182,7 @@ analytics
 !/pages/plotly_style_configurator.py
 !/pages/csv_plot_editor.py
 !/pages/csv_plot_editor_format.md
-configs/sweep/config_generation.md
+/configs/sweep/
 other_docs
 # Scene definitions and meshes are local inputs.
 /sionna-scenes/*
@@ -204,6 +204,9 @@ test*
 !/configs/material_scattering.json
 !/configs/parked_cars.json
 !/configs/path_aliases.json
+
+# Keep the legacy symlink for archived Indoor CIR Lab scripts.
+!/output_data/notes/rt_1405_20261127
 
 # Локальные файлы AI-ассистентов и агентов: не часть программы.
 CLAUDE.md
