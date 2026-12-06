@@ -81,6 +81,10 @@ iqgenerator = [
     "sionna>=2.0.1",
 
 ]
+lint = [
+    "ruff==0.17.6",
+    "ty==1.2.0",
+]
 opti-receiver = [
     # Imported directly for the loky config-level parallelism. joblib 1.6
     # dropped its vendored cloudpickle, so relying on it transitively is how
@@ -152,6 +156,10 @@ torchvision = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests", "pages/tests"]
+
+[tool.ty.environment]
+# CIR engine subprocesses import engine_common from their script directory.
+extra-paths = ["plugins/CIR-Generator/engines"]
 
 [tool.ruff]
 # pages/ and plugins/* are separate git repos without their own pyproject.toml,

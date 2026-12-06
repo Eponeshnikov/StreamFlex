@@ -257,7 +257,7 @@ def save_to_pickle(data, filename, folder="cache"):
     os.makedirs(folder, exist_ok=True)
 
     # Create the full file path
-    file_path = os.path.join(folder, filename)  # type: ignore
+    file_path = os.path.join(folder, filename)
 
     # Save the data to the pickle file
     with open(file_path, "wb") as f:

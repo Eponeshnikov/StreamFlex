@@ -33,6 +33,7 @@ import math
 import re
 import time
 import zipfile
+from collections.abc import Callable
 from typing import Any, cast
 
 import numpy as np
@@ -74,7 +75,7 @@ except ImportError:
 # pandas-stubs types ``frame[key]`` and ``pd.to_numeric`` as unions covering
 # every overload (scalar, sub-frame, ExtensionArray...). Every call site below
 # passes a single column name or a boolean mask, so narrow it once here rather
-# than sprinkling ``# type: ignore`` over the module.
+# than adding type-checker suppressions throughout the module.
 
 
 def _series(values: Any) -> pd.Series:
@@ -1357,7 +1358,7 @@ def _fig_to_html_str(fig: go.Figure) -> str:
 def _build_zip(
     figures: list[tuple[str, go.Figure]],
     fmt: str = "html",
-    progress_callback: callable | None = None,  # type: ignore[assignment]
+    progress_callback: Callable[[float], None] | None = None,
 ) -> bytes:
     """Build ZIP file with optional progress callback."""
     buf = io.BytesIO()

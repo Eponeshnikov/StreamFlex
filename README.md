@@ -98,6 +98,20 @@ git clone https://gitlab.epohub.netcraze.pro/StreamFlex/StreamFlex.git && python
 
 Existing measurements, scenes, models, results and tracing caches can be copied separately. See the [data layout](docs/DATA_LAYOUT.md).
 
+### Static checks
+
+Open `StreamFlex.code-workspace` in VS Code and install the recommended extensions.
+From the project root with the application environment installed, run:
+
+```bash
+uv sync --locked --only-group lint --inexact
+uv run --no-sync python scripts/check_static.py
+```
+
+The script checks Git-tracked Python sources in the core and in any installed
+Pages, Research, and plugin repositories. Both tools use the root configuration.
+Pass `--app` to check the application and its Pages and plugins.
+
 ### Launch
 
 Run from the project root.

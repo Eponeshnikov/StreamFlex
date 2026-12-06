@@ -531,7 +531,7 @@ def _trace_session_events():
         return original_request_script_stop(self, *args, **kwargs)
 
     AppSession.request_script_stop = request_script_stop
-    AppSession._streamflex_traced = True  # type: ignore[attr-defined]
+    AppSession._streamflex_traced = True  # ty: ignore[missing-attribute]
 
     # The disconnect itself is decided one layer lower: uvicorn/websockets know
     # the close code (1009 = message too big, 1006 = abnormal, ...). Those are
@@ -606,7 +606,7 @@ def _trace_session_events():
     )
 
     send_queue_size = 20000
-    _ws_module.WEBSOCKET_MAX_SEND_QUEUE_SIZE = send_queue_size  # type: ignore[attr-defined]
+    _ws_module.WEBSOCKET_MAX_SEND_QUEUE_SIZE = send_queue_size  # ty: ignore[invalid-assignment]
 
     original_write = _ws_module.StarletteSessionClient.write_forward_msg
 

@@ -173,6 +173,7 @@ logs/
 .kilocode/
 analytics
 *.code-workspace
+!/StreamFlex.code-workspace
 # pages/ is a SEPARATE git repo (pages/.git). The main repo tracks ONLY the
 # public files whitelisted below; everything else under pages/ (private_*,
 # key_generation/, global_analysis/, first_*, filter_specs.py, README.md,

@@ -17,8 +17,8 @@ def _load(name, filename):
     spec = importlib.util.spec_from_file_location(
         f"test_engine_{name}", ENGINE_DIR / filename
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
@@ -142,8 +142,8 @@ def test_path_annotations_keep_component_axes_when_rx_moves_to_time():
     spec = importlib.util.spec_from_file_location(
         "test_engine_payload", plugin_dir / "payload.py"
     )
+    assert spec is not None and spec.loader is not None
     payload = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     sys.modules[spec.name] = payload
     spec.loader.exec_module(payload)
 

@@ -17,8 +17,8 @@ ENGINE_DIR = ROOT / "plugins" / "CIR-Generator" / "engines"
 
 def _load(name, filename):
     spec = importlib.util.spec_from_file_location(name, ENGINE_DIR / filename)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module

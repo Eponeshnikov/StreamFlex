@@ -256,7 +256,7 @@ def test_labels_shifted_by_a_timing_residual_are_recovered():
             # detected on the receiver's grid, shifted by the residual
             rows_det.append(
                 {"row_idx": 0, "time_idx": t, "side_idx": 0,
-                 "time": round((delay + offset) / dt) * dt,
+                "time": round(float(delay + offset) / dt) * dt,
                  "current_amp_mag": 1.0, "label": 0}
             )
         rows_det.append(

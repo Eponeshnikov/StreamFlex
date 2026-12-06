@@ -352,6 +352,7 @@ def test_every_frame_records_why_its_message_started_on_its_rung():
         # One decision object per message, in air order.
         decisions = []
         for frame in frames:
+            assert frame.arq is not None
             if frame.direction == direction and (
                 not decisions or frame.arq is not decisions[-1]
             ):

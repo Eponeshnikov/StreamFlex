@@ -144,7 +144,8 @@ def _rgb(color, default=(0.6, 0.6, 0.6)) -> tuple[float, float, float]:
         return ((v >> 16) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255)
     m = _RGB.match(text)
     if m:
-        return tuple(min(float(c), 255.0) / 255 for c in m.groups())  # type: ignore[return-value]
+        r, g, b = (min(float(c), 255.0) / 255 for c in m.groups())
+        return r, g, b
     try:
         from matplotlib.colors import to_rgb
 

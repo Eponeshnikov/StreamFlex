@@ -48,8 +48,8 @@ POSITIONS = {
 
 def _load(name, filename):
     spec = importlib.util.spec_from_file_location(name, ENGINE_DIR / filename)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
@@ -209,6 +209,7 @@ def _request(data, scene_name, frequency_hz, max_depth, tx, rx, components, diff
 
 
 def run_sionna(scene, tx, rx, frequency_hz, max_depth, components):
+    import mitsuba as mi
     from sionna import rt
     from sionna.rt import PathSolver
 
@@ -221,8 +222,8 @@ def run_sionna(scene, tx, rx, frequency_hz, max_depth, components):
     )
     for name in list(scene.transmitters) + list(scene.receivers):
         scene.remove(name)
-    scene.add(rt.Transmitter("bench_tx", list(tx), power_dbm=30.0))
-    scene.add(rt.Receiver("bench_rx", list(rx)))
+    scene.add(rt.Transmitter("bench_tx", mi.Point3f(*tx), power_dbm=30.0))
+    scene.add(rt.Receiver("bench_rx", mi.Point3f(*rx)))
     import torch
 
     if torch.cuda.is_available():

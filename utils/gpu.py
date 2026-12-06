@@ -651,7 +651,7 @@ def submit_gpu_batch(
         if vram is not None:
             if len(inflight) > 1:
                 concurrent_jobs.update(inflight)
-            key = vram_profiles[index][0]
+            key = vram.profiles[index][0]
             # A replacement or reopened pool has no attribute: resetting
             # here is what keeps a dropped slot from claiming its old scene.
             slots[slot]._solver_profile = key
@@ -676,7 +676,7 @@ def submit_gpu_batch(
         slot = parked.pop(0)
         _open(slot)
 
-    def _admit():
+    def _admit(vram: SolverVram):
         idle = _idle()
         # Without a metric, one job at a time is the safe guess on a GPU.
         # An explicit CPU-only run has no card to protect and keeps the
@@ -694,7 +694,7 @@ def submit_gpu_batch(
             for index in admission_candidates(
                 queue, contended_ooms, waits_for, bool(inflight)
             ):
-                key, _ = vram_profiles[index]
+                key, _ = vram.profiles[index]
                 slot = max(
                     idle,
                     key=lambda s: (slots[s] is not None and _profile(s) == key,
@@ -707,7 +707,7 @@ def submit_gpu_batch(
             if pair is None:
                 # When the queue moves to a different workload, its cold
                 # admission can be blocked by idle scenes from the old one.
-                queued_profiles = {vram_profiles[index][0] for index in queue}
+                queued_profiles = {vram.profiles[index][0] for index in queue}
                 stale = [
                     slot for slot in idle if vram.resident(slots[slot])
                     and _profile(slot) not in queued_profiles
@@ -736,13 +736,13 @@ def submit_gpu_batch(
             if contended_ooms[index] >= 2:
                 break
 
-    def _fill_adaptive():
+    def _fill_adaptive(vram: SolverVram):
         nonlocal activity
         with vram.admission() as leases:
             if queue:
                 vram.sample(inflight, slots)
                 vram.read_reservations(leases)
-                _admit()
+                _admit(vram)
             vram.publish(leases, inflight, slots)
         if on_activity is not None and activity != len(inflight):
             activity = len(inflight)
@@ -750,7 +750,7 @@ def submit_gpu_batch(
 
     def _fill():
         if vram is not None:
-            _fill_adaptive()
+            _fill_adaptive(vram)
             return
         if queue and not inflight and not _live():
             # Everything else has finished or gone: nothing is left to

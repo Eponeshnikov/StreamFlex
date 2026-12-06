@@ -1,0 +1,68 @@
+{
+	"folders": [
+		{
+			"name": "🚀 StreamFlex (core)",
+			"path": "."
+		},
+		{
+			"name": "📄 Pages",
+			"path": "pages"
+		},
+		{
+			"name": "🔬 Research",
+			"path": "research"
+		},
+		{
+			"name": "🔌 Plugins",
+			"path": "plugins"
+		}
+	],
+	"extensions": {
+		"recommendations": [
+			"astral-sh.ty",
+			"charliermarsh.ruff",
+			"ms-python.python"
+		],
+		"unwantedRecommendations": ["ms-python.vscode-pylance"]
+	},
+	"settings": {
+		"python.defaultInterpreterPath": "${workspaceFolder:🚀 StreamFlex (core)}/.venv",
+		"python.languageServer": "None",
+		"python.terminal.activateEnvironment": true,
+		"ty.interpreter": "${workspaceFolder:🚀 StreamFlex (core)}/.venv",
+		// Point the Ruff servers for all workspace roots at the same config.
+		"ruff.configuration": "${workspaceFolder:🚀 StreamFlex (core)}/pyproject.toml",
+		"files.exclude": {
+			"**/__pycache__": true,
+			"**/*.pyc": true,
+			"**/.pytest_cache": true,
+			"**/.ruff_cache": true
+		},
+		"search.exclude": {
+			"**/__pycache__": true,
+			"**/.venv": true,
+			"**/uv.lock": true,
+			"**/snapshots": true,
+			"**/output_data": true,
+			"**/artifacts": true,
+			"**/logs": true,
+			"**/tmp": true,
+			"**/tmp_for_paper": true,
+			"**/.git": true
+		},
+		"files.watcherExclude": {
+			"**/__pycache__/**": true,
+			"**/.venv/**": true,
+			"**/output_data/**": true,
+			"**/artifacts/**": true,
+			"**/snapshots/**": true,
+			"**/logs/**": true,
+			"**/tmp/**": true
+		},
+		"explorer.fileNesting.enabled": true,
+		"explorer.fileNesting.patterns": {
+			"pyproject.toml": "uv.lock, requirements.txt, .python-version, setup.py, setup.cfg",
+			"plugin.py": "config.py"
+		}
+	}
+}

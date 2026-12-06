@@ -578,6 +578,7 @@ with st.sidebar:
         )
     else:
         # Use the predefined dimensions but allow override
+        assert default_height is not None and default_width is not None
         scale_ratio = st.slider(
             "Scale",
             min_value=0.5,
@@ -1053,6 +1054,7 @@ with col2:
             st.session_state.dimension_ratio_selector
         ]
         if st.session_state.dimension_ratio_selector != "Disable":
+            assert chart_height is not None and chart_width is not None
             chart_height *= scale_ratio
             chart_width *= scale_ratio
 

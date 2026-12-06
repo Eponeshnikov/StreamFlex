@@ -56,8 +56,7 @@ def _key(name: str) -> str:
         text = os.path.relpath(text, SCENES_DIR).replace(os.sep, "/")
     text = text.lstrip("./")
     prefix = "sionna-scenes/"
-    if text.startswith(prefix):
-        text = text[len(prefix):]
+    text = text.removeprefix(prefix)
     return text
 
 

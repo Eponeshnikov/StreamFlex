@@ -64,15 +64,16 @@ def _session(session_id, log: list[str], state=AppSessionState.APP_IS_RUNNING):
 def _manager():
     return WebsocketSessionManager(
         MemorySessionStorage(),
-        None,  # type: ignore[arg-type]
-        SimpleNamespace(clear=lambda: None),  # type: ignore[arg-type]
+        None,  # ty: ignore[invalid-argument-type]
+        SimpleNamespace(clear=lambda: None),  # ty: ignore[invalid-argument-type]
         None,
     )
 
 
 def _reattach(manager, session):
     manager._active_session_info_by_id[session.id] = ActiveSessionInfo(
-        client=None, session=session  # type: ignore[arg-type]
+        client=None,  # ty: ignore[invalid-argument-type]
+        session=session,
     )
     manager.disconnect_session(session.id)
     return manager.connect_session(
@@ -156,7 +157,8 @@ def test_detached_runs_lists_only_running_sessions_of_other_tabs():
     idle = _session("idle", log, state=AppSessionState.APP_NOT_RUNNING)
     for s in (running, idle):
         manager._active_session_info_by_id[s.id] = ActiveSessionInfo(
-            client=None, session=s  # type: ignore[arg-type]
+            client=None,  # ty: ignore[invalid-argument-type]
+            session=s,
         )
         manager.disconnect_session(s.id)
 

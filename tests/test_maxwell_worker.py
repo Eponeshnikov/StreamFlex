@@ -24,8 +24,8 @@ def _load_worker():
     spec = importlib.util.spec_from_file_location(
         "test_maxwell_worker_module", ENGINE_DIR / "maxwell_worker.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module

@@ -1422,7 +1422,7 @@ def test_oracle_gluing_optimises_actual_gray_bits_not_nearest_dtau():
     )
     assert values == [pytest.approx(1.30)]
     assert sources == ["far"]
-    assert cast(list[dict[str, Any]], audit["chunks"])[0]["criterion"].startswith("Gray-bit")
+    assert audit["chunks"][0]["criterion"].startswith("Gray-bit")
 
 
 def test_oracle_skips_a_winning_delay_when_no_gray_word_exists():
@@ -1571,7 +1571,7 @@ def test_the_oracle_glue_beats_every_method_on_its_own():
     adversary, not a bound proved chunk by chunk.
     """
     rng = np.random.default_rng(11)
-    reference = list(rng.uniform(1.0, 5.0, 24))
+    reference: list[float] = rng.uniform(1.0, 5.0, 24).tolist()
     estimates: dict[str, list[float | None]] = {
         "transcript_aligned": [
             value + float(rng.normal(0.0, 0.4)) if index % 3 else None
@@ -4603,7 +4603,7 @@ def test_a_failed_build_stops_the_polling_timer():
     assert not figure_needs_polling(key)
 
 
-def test_the_chart_is_never_drawn_inside_the_polling_fragment():
+def test_the_chart_is_never_drawn_inside_the_polling_fragment(monkeypatch):
     """The invariant that keeps a 3 MB figure from being re-sent forever.
 
     Streamlit enqueues a fragment's ``auto_rerun`` from the decorator call,
@@ -4633,13 +4633,10 @@ def test_the_chart_is_never_drawn_inside_the_polling_fragment():
         calls["chart"] += 1
 
     key = ("render", uuid.uuid4().hex)
-    original = (st.fragment, st.plotly_chart, st.info)
-    st.fragment, st.plotly_chart, st.info = (
-        fake_fragment,
-        fake_chart,
-        lambda *a, **k: None,
-    )
-    try:
+    with monkeypatch.context() as patch:
+        patch.setattr(st, "fragment", fake_fragment)
+        patch.setattr(st, "plotly_chart", fake_chart)
+        patch.setattr(st, "info", lambda *a, **k: None)
         # Build pending: a poller, and nothing heavy on the wire.
         async_figures.render_async_figure(
             key, builder, chart_key="test", message="building"
@@ -4659,9 +4656,6 @@ def test_the_chart_is_never_drawn_inside_the_polling_fragment():
             key, builder, chart_key="test", message="building"
         )
         assert calls == {"fragment": 1, "chart": 1}
-    finally:
-        st.fragment, st.plotly_chart, st.info = original
-
 
 @pytest.mark.parametrize(
     ("name", "builder", "budget_mb"),
