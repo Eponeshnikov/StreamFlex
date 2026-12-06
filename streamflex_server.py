@@ -88,12 +88,20 @@ def serve(lan_address: IPv4Address) -> None:
 
 
 @click.command(help=__doc__)
-@click.argument("lan_address", type=IPv4Address, default=LOOPBACK)
+@click.argument("lan_address", type=IPv4Address, required=False)
 @configurator_options
-def main(lan_address: IPv4Address, **flag_options: object) -> None:
+def main(lan_address: IPv4Address | None, **flag_options: object) -> None:
+    load_config_options(flag_options)
+    if lan_address is None:
+        configured = st.get_option("server.address") or LOOPBACK
+        try:
+            lan_address = IPv4Address(configured)
+        except ValueError as error:
+            raise click.BadParameter(
+                "Select a single LAN IPv4 address", param_hint="server.address"
+            ) from error
     if lan_address.is_unspecified:
         raise click.BadParameter("Select a single LAN address", param_hint="lan_address")
-    load_config_options(flag_options)
     serve(lan_address)
 
 

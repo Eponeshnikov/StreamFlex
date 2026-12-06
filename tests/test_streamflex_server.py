@@ -15,11 +15,13 @@ import streamflex_server
 from streamflex_server import LOOPBACK, _StreamFlexServer, restrict_agent_api
 
 
-def test_launcher_keeps_streamlit_environment_options(monkeypatch):
+@pytest.mark.parametrize("configured", [None, "127.0.0.2"])
+def test_launcher_keeps_streamlit_environment_options(monkeypatch, configured):
     load_options = Mock()
     serve = Mock()
     monkeypatch.setattr(streamflex_server, "load_config_options", load_options)
     monkeypatch.setattr(streamflex_server, "serve", serve)
+    monkeypatch.setattr(streamflex_server.st, "get_option", lambda name: configured)
     result = CliRunner().invoke(
         streamflex_server.main,
         env={"STREAMLIT_SERVER_PORT": "18401", "STREAMLIT_SERVER_BASE_URL_PATH": "lab"},
@@ -27,7 +29,7 @@ def test_launcher_keeps_streamlit_environment_options(monkeypatch):
     assert result.exit_code == 0, result.output
     assert load_options.call_args.args[0]["server_port"] == 18401
     assert load_options.call_args.args[0]["server_baseUrlPath"] == "lab"
-    serve.assert_called_once_with(IPv4Address(LOOPBACK))
+    serve.assert_called_once_with(IPv4Address(configured or LOOPBACK))
 
 
 @pytest.mark.parametrize(
