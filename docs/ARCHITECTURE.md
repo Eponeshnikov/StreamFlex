@@ -24,12 +24,17 @@ uv run --no-sync python streamflex_server.py
 ./kill_streamlit.sh           # stop it
 ```
 
-- Python **3.12** (`.python-version`). Dependencies are managed by **uv** in
-  `pyproject.toml` and `uv.lock`.
+- Python **3.13** (`.python-version`; the ceiling is WiTwin Channel's
+  `<3.14`). Dependencies are managed by **uv** in `pyproject.toml` and
+  `uv.lock`.
 - `pyproject.toml` splits deps into **per-plugin dependency-groups**
   (`cir-generator`, `opti-receiver`, `signal-channelizer`, …) plus a `dev` group
-  holding the heavy analysis stack (xgboost, optuna, shap, polars, torch). Torch
-  comes from the `pytorch-cu130` index.
+  holding the heavy analysis stack (xgboost, optuna, shap, polars, torch).
+  The alternative CIR engines (`differt`, `jax[cuda12]`, `witwin-channel`,
+  `witwin-maxwell`) are project dependencies in the same environment. Torch
+  comes from the `pytorch-cu128` index because WiTwin's native extension is
+  built against CUDA 12.8; the engines still run in one-shot child processes
+  so JAX and torch never share a CUDA context.
 - `pyproject.toml` configures pytest and Ruff. The local `tests/` suite
   exercises the real plugin chain via Streamlit AppTest.
 - `run_streamlit.sh` exports `DRJIT_LIBLLVM_PATH` (Dr.Jit/Sionna needs a

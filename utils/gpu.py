@@ -13,6 +13,13 @@ import streamlit as st
 from loguru import logger
 
 from utils.memory import cgroup_oom_kills, solver_memory_headroom
+from utils.solver_queue import (
+    SolverVram,
+    admission_candidates,
+    gpu_disabled,
+    process_vram_ledger,
+    solver_process_limit,
+)
 
 
 def _cuda_driver():
@@ -307,7 +314,9 @@ def submit_gpu_job(
         return None
 
     try:
-        return pending.result()
+        result = pending.result()
+        _finish_gpu_job(store, key, pending, warm_group)
+        return result
     except Exception:
         # Drop the failed job so the next rerun retries instead of
         # re-raising the same stale future forever.
@@ -421,7 +430,10 @@ def is_device_oom(exc):
     while node is not None and id(node) not in seen:
         seen.add(id(node))
         text = str(node).lower()
-        if "out of memory" in text or "cuda_error_out_of_memory" in text:
+        if "cuda_error_out_of_memory" in text or (
+            "out of memory" in text
+            and any(marker in text for marker in ("cuda", "gpu", "vram", "jit_malloc", "optix", "resource_exhausted"))
+        ):
             return True
         node = node.__cause__ or node.__context__
     return False
@@ -491,7 +503,8 @@ def gpu_memory_held_by_others():
 
 
 def submit_gpu_batch(
-    group, jobs, *, size, on_result=None, on_wait=None, on_notice=None
+    group, jobs, *, size, on_result=None, on_wait=None, on_notice=None,
+    vram_profiles=None, on_activity=None, worker_env=None,
 ):
     """Run several solver jobs across a group's own children, in parallel.
 
@@ -528,6 +541,11 @@ def submit_gpu_batch(
     ``SOLVER_OOM_PARKS`` times in a row is closed: the card does not hold
     that many. A batch that raises kills its children still at work, so
     they do not sit on the card the caller's retry is about to need.
+
+    With ``vram_profiles``, give each job a (workload key, initial bytes)
+    pair. Admission then uses measured free VRAM and per-process peaks;
+    ``size=0`` uses the CPU limit. Jobs and their arguments are ready before
+    dispatch, and a slot is refilled before invoking the progress callback.
     """
     import time as _time
     from concurrent.futures import FIRST_COMPLETED, BrokenExecutor, wait
@@ -537,7 +555,11 @@ def submit_gpu_batch(
     jobs = list(jobs)
     if not jobs:
         return []
-    size = max(1, min(int(size), len(jobs)))
+    size = min(solver_process_limit(size), len(jobs))
+    vram = (
+        SolverVram(vram_profiles, ledger=process_vram_ledger())
+        if vram_profiles is not None else None
+    )
     # `size` is how many run at once; `jobs` may be many more than that.
     store = _gpu_pool_store()
 
@@ -546,13 +568,17 @@ def submit_gpu_batch(
         # between frames and the next one then reloads the city. These die
         # when the view is switched off, which is `release_gpu_worker`'s job
         # and the only thing that returns their VRAM anyway.
-        return ProcessPoolExecutor(max_workers=1, timeout=1800)
+        return ProcessPoolExecutor(max_workers=1, timeout=1800, env=worker_env)
 
     with store["lock"]:
         pools = store["pools"].setdefault(group, [])
-        while len(pools) < size:
+        while vram is None and len(pools) < size:
             pools.append(_new_pool())
+        # A smaller follow-up batch (an additional method after a solve)
+        # must not kill the group's warm fleet: keep every pool in the
+        # store and use the first `size` for this call.
         slots: list[Any] = pools[:size]
+        slots.extend([None] * (size - len(slots)))
 
     def _notice(text):
         logger.warning(text)
@@ -572,7 +598,7 @@ def submit_gpu_batch(
                 else:
                     shared.remove(old)
         try:
-            old.shutdown(wait=False, kill_workers=True)
+            old.shutdown(wait=vram is not None, kill_workers=True)
         except Exception:
             pass
 
@@ -594,11 +620,25 @@ def submit_gpu_batch(
     # many times in a row each one has had to.
     parked: list[int] = []
     oom_parks = [0] * size
+    admitted_bytes = [0] * len(jobs)
+    contended_ooms = [0] * len(jobs)
+    waits_for = {}
+    concurrent_jobs = set()
+    oom_peers = set()
+    ram_limit = size
+    activity = None
 
-    def _feed(slot):
-        if not queue or slots[slot] is None:
-            return
-        index = queue.pop(0)
+    def _open(slot):
+        slots[slot] = _new_pool()
+        with store["lock"]:
+            store["pools"].setdefault(group, []).append(slots[slot])
+
+    def _profile(slot):
+        """The scene a slot's child holds, kept on the pool across batches."""
+        pool = slots[slot]
+        return getattr(pool, "_solver_profile", None) if pool is not None else None
+
+    def _feed(slot, index):
         fn, args, kwargs = jobs[index]
         try:
             future = slots[slot].submit(fn, *args, **dict(kwargs or {}))
@@ -608,6 +648,15 @@ def submit_gpu_batch(
             _drop(slot, replace=True)
             future = slots[slot].submit(fn, *args, **dict(kwargs or {}))
         inflight[future] = (index, slot, _time.time())
+        if vram is not None:
+            if len(inflight) > 1:
+                concurrent_jobs.update(inflight)
+            key = vram_profiles[index][0]
+            # A replacement or reopened pool has no attribute: resetting
+            # here is what keeps a dropped slot from claiming its old scene.
+            slots[slot]._solver_profile = key
+            admitted_bytes[index] = vram.demand(index)
+            vram.start(index)
 
     def _live():
         return sum(pool is not None for pool in slots)
@@ -617,7 +666,7 @@ def submit_gpu_batch(
         return [
             slot
             for slot, pool in enumerate(slots)
-            if pool is not None and slot not in busy
+            if slot not in busy and (vram is not None or pool is not None)
         ]
 
     def _resume(force=False):
@@ -625,33 +674,141 @@ def submit_gpu_batch(
         if not parked or (not force and _solver_memory_low()):
             return
         slot = parked.pop(0)
-        slots[slot] = _new_pool()
-        with store["lock"]:
-            store["pools"].setdefault(group, []).append(slots[slot])
+        _open(slot)
+
+    def _admit():
+        idle = _idle()
+        # Without a metric, one job at a time is the safe guess on a GPU.
+        # An explicit CPU-only run has no card to protect and keeps the
+        # CPU-sized parallelism instead.
+        unobservable = vram.snapshot is None and not gpu_disabled()
+        while queue and idle:
+            if len(inflight) >= ram_limit or (inflight and _solver_memory_low()):
+                break
+            if inflight and (unobservable or any(
+                contended_ooms[index] >= 2 for index, _, _ in inflight.values()
+            )):
+                break
+            room = vram.available(inflight, slots)
+            pair = None
+            for index in admission_candidates(
+                queue, contended_ooms, waits_for, bool(inflight)
+            ):
+                key, _ = vram_profiles[index]
+                slot = max(
+                    idle,
+                    key=lambda s: (slots[s] is not None and _profile(s) == key,
+                                   slots[s] is not None),
+                )
+                resident = vram.resident(slots[slot]) if _profile(slot) == key else 0
+                if room is None or max(0, vram.demand(index) - resident) <= room:
+                    pair = (index, slot)
+                    break
+            if pair is None:
+                # When the queue moves to a different workload, its cold
+                # admission can be blocked by idle scenes from the old one.
+                queued_profiles = {vram_profiles[index][0] for index in queue}
+                stale = [
+                    slot for slot in idle if vram.resident(slots[slot])
+                    and _profile(slot) not in queued_profiles
+                ]
+                if stale:
+                    slot = max(stale, key=lambda s: vram.resident(slots[s]))
+                    _drop(slot, replace=False)
+                    vram.sample(inflight, slots)
+                    continue
+                if inflight or vram.foreign:
+                    break
+                # Stale scenes on idle workers can prevent the next job
+                # from fitting. Reclaim them before giving it a solo try.
+                for slot in idle:
+                    if slots[slot] is not None:
+                        _drop(slot, replace=False)
+                vram.sample(inflight, slots)
+                pair = (queue[0], idle[0])
+            index, slot = pair
+            queue.remove(index)
+            waits_for.pop(index, None)
+            idle.remove(slot)
+            if slots[slot] is None:
+                _open(slot)
+            _feed(slot, index)
+            if contended_ooms[index] >= 2:
+                break
+
+    def _fill_adaptive():
+        nonlocal activity
+        with vram.admission() as leases:
+            if queue:
+                vram.sample(inflight, slots)
+                vram.read_reservations(leases)
+                _admit()
+            vram.publish(leases, inflight, slots)
+        if on_activity is not None and activity != len(inflight):
+            activity = len(inflight)
+            on_activity(activity)
 
     def _fill():
+        if vram is not None:
+            _fill_adaptive()
+            return
         if queue and not inflight and not _live():
             # Everything else has finished or gone: nothing is left to
             # wait for, so a parked slot runs whatever the headroom says.
             _resume(force=True)
         for slot in _idle():
-            _feed(slot)
+            if queue:
+                _feed(slot, queue.pop(0))
 
     try:
         _fill()
-        while inflight:
+        while inflight or (vram is not None and queue):
+            if not inflight:
+                _time.sleep(0.4)
+                _fill()
+                if on_wait is not None:
+                    on_wait()
+                continue
             landed, _ = wait(
                 set(inflight), timeout=0.4, return_when=FIRST_COMPLETED
             )
-            for future in landed:
+            completed = []
+            if vram is not None and landed:
+                vram.sample(inflight, slots)
+            wave = tuple(inflight)
+            failed = {future: future.exception() for future in landed if not future.cancelled()}
+            wave_oom = any(is_device_oom(error) for error in failed.values() if error is not None)
+            if vram is not None and wave_oom:
+                oom_peers.update(wave)
+            for future in sorted(landed, key=lambda future: inflight[future][0]):
                 index, slot, _t0 = inflight.pop(future)
+                shared_gpu = future in concurrent_jobs
+                had_peer_oom = future in oom_peers
+                concurrent_jobs.discard(future)
+                oom_peers.discard(future)
                 try:
                     results[index] = future.result()
                 except Exception as exc:
                     died = isinstance(exc, BrokenExecutor)
                     device_oom = is_device_oom(exc)
+                    if vram is not None and had_peer_oom and not device_oom:
+                        # A failing CUDA allocation may invalidate a sibling's
+                        # Dr.Jit loop without preserving its allocator error.
+                        device_oom = str(exc).startswith("dr.while_loop(): encountered an exception")
                     if not (died or device_oom):
                         raise
+                    if device_oom and vram is not None:
+                        vram.out_of_memory(index, slots[slot], exception_text(exc), admitted_bytes[index])
+                        if shared_gpu or vram.foreign:
+                            contended_ooms[index] += 1
+                            waits_for[index] = tuple(peer for peer in wave if peer is not future)
+                            queue.append(index)
+                            _drop(slot, replace=False)
+                            _notice(
+                                f"Job {index + 1}/{len(jobs)} ran out of GPU "
+                                "memory; requeued with a larger VRAM reservation."
+                            )
+                            continue
                     if device_oom and inflight:
                         oom_parks[slot] += 1
                         queue.insert(0, index)
@@ -681,7 +838,9 @@ def submit_gpu_batch(
                     )
                     oom_kills = kills
                     queue.insert(0, index)
-                    shrink = memory and _live() > 1
+                    shrink = memory and _live() > 1 and (vram is None or not device_oom)
+                    if vram is not None and shrink and not device_oom:
+                        ram_limit = min(ram_limit, _live() - 1)
                     _notice(
                         f"Job {index + 1}/{len(jobs)} lost its process "
                         f"({type(exc).__name__}"
@@ -699,14 +858,20 @@ def submit_gpu_batch(
                 oom_parks[slot] = 0
                 # A job that lands has handed its memory back: one waiting
                 # slot may try again.
-                _resume()
-                if on_result is not None:
+                if vram is not None:
+                    vram.finish(index)
+                    completed.append(index)
+                else:
+                    _resume()
+                if vram is None and on_result is not None:
                     on_result(index, _time.time() - started)
             now = _time.time()
             if now >= next_memory_check:
                 next_memory_check = now + SOLVER_MEMORY_POLL_S
                 if _live() > 1 and _solver_memory_low():
-                    idle = _idle()
+                    idle = [slot for slot in _idle() if slots[slot] is not None]
+                    if vram is not None:
+                        ram_limit = min(ram_limit, _live() - 1)
                     if idle:
                         # An idle child still holds its scene; it goes first.
                         _drop(idle[-1], replace=False)
@@ -720,6 +885,8 @@ def submit_gpu_batch(
                             inflight.items(), key=lambda item: item[1][2]
                         )
                         del inflight[future]
+                        concurrent_jobs.discard(future)
+                        oom_peers.discard(future)
                         queue.insert(0, index)
                         _drop(slot, replace=False)
                         _notice(
@@ -731,21 +898,40 @@ def submit_gpu_batch(
             # job just requeued while the slot that would have refilled was
             # closed, which would otherwise end the loop with it never run.
             _fill()
-            if on_wait is not None and inflight:
+            if on_result is not None:
+                for index in completed:
+                    on_result(index, _time.time() - started)
+            if on_wait is not None and (inflight or (vram is not None and queue)):
                 on_wait()
     except BaseException:
         # Whatever ends the batch early -- a job's own error, attempts used
         # up, the user stopping the script -- the siblings still solving
         # would keep their share of the card for minutes, and the caller's
         # retry starts on a card that is still full.
-        for _index, slot, _t0 in list(inflight.values()):
+        busy = {slot for _index, slot, _t0 in inflight.values()}
+        for slot in range(size) if vram is not None else busy:
             if slots[slot] is not None:
                 _drop(slot, replace=False)
+        if vram is not None:
+            # Pools kept warm beyond this batch's size are not siblings of
+            # the failure, but the old trim killed them too: a retry must
+            # find the card as free as it would have then.
+            with store["lock"]:
+                leftovers = store["pools"].pop(group, [])
+            for pool in leftovers:
+                if pool is not None:
+                    try:
+                        pool.shutdown(wait=False, kill_workers=True)
+                    except Exception:
+                        pass
         raise
+    finally:
+        if vram is not None:
+            vram.close()
     return results
 
 
-def release_gpu_worker(warm_group):
+def release_gpu_worker(warm_group, *, wait=False):
     """Drop a keep-warm claim and kill the worker once none are left.
 
     The counterpart to ``submit_gpu_job(warm_group=...)``: while a group is
@@ -768,7 +954,7 @@ def release_gpu_worker(warm_group):
     for pool in pools:
         # Each of these holds a scene of its own, which is the whole reason
         # they exist and the whole reason they must not outlive the view.
-        pool.shutdown(wait=False, kill_workers=True)
+        pool.shutdown(wait=wait, kill_workers=True)
     return _reclaim_idle_gpu_worker(store) or bool(pools)
 
 

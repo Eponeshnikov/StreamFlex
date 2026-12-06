@@ -1,6 +1,7 @@
 """three.js renderer: a Plotly 3D figure as binary meshes plus a JSON manifest."""
 
 import os
+import pickle
 
 import numpy as np
 import plotly.graph_objects as go
@@ -53,6 +54,17 @@ def test_a_mesh_too_big_for_static_serving_is_split(tmp_path, monkeypatch):
     assert len(pieces) > 1 and sum(p["nt"] for p in pieces) == n
     for p in pieces:
         assert os.path.getsize(tmp_path / os.path.basename(p["url"])) <= 200 or p["nt"] == 1
+
+
+def test_manifest_accepts_a_figure_from_a_solver_process(tmp_path, monkeypatch):
+    monkeypatch.setattr(s3, "SCENE3D_DIR", str(tmp_path))
+    fig = go.Figure([
+        go.Mesh3d(x=np.array([0., 1., 0.]), y=np.array([0., 0., 1.]), z=np.zeros(3),
+                  i=np.array([0]), j=np.array([1]), k=np.array([2])),
+        go.Scatter3d(x=np.array([0., 1.]), y=np.zeros(2), z=np.ones(2), mode="lines"),
+    ])
+    restored = pickle.loads(pickle.dumps(fig))
+    assert s3.figure_manifest(restored) == s3.figure_manifest(fig)
 
 
 def test_numpy_markers_of_any_length_are_kept(tmp_path, monkeypatch):

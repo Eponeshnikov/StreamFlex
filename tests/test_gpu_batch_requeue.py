@@ -35,6 +35,11 @@ def _runs(marker_dir, index):
         return len(fh.readlines())
 
 
+def _pid(marker_dir, index):
+    with open(os.path.join(marker_dir, f"runs_{index}"), encoding="utf-8") as fh:
+        return int(fh.readline())
+
+
 @pytest.fixture
 def group():
     name = f"test_batch_{os.getpid()}_{time.time_ns()}"
@@ -183,7 +188,10 @@ def _oom_first(marker_dir, index, sleep_s=0.0):
     return index * 10
 
 
-def _fail_fast(marker_dir, index):
+def _fail_fast(marker_dir, index, wait_for):
+    deadline = time.monotonic() + 10
+    while not _runs(marker_dir, wait_for) and time.monotonic() < deadline:
+        time.sleep(0.05)
     raise ValueError("a job's own error")
 
 
@@ -218,11 +226,321 @@ def test_oom_next_to_a_sibling_waits_without_spending_an_attempt(
     assert len(notices) == 1 and "waits for one of them" in notices[0]
 
 
+def test_adaptive_queue_backfills_and_requeues_device_oom(tmp_path, group, monkeypatch):
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    monkeypatch.setattr(solver_queue, "PROJECT", tmp_path)
+    monkeypatch.setattr(gpu, "_solver_memory_low", lambda: False)
+    monkeypatch.setattr(gpu, "SOLVER_JOB_ATTEMPTS", 1)
+
+    def snapshot():
+        return solver_queue.VramSnapshot(4000 * mib, 8000 * mib, {}, "GPU-test")
+
+    monkeypatch.setattr(solver_queue, "solver_vram_snapshot", snapshot)
+    notices, activity, completed = [], [], []
+    jobs = [
+        (_job, (str(tmp_path), 0), {"sleep_s": 2.0}),
+        (_job, (str(tmp_path), 1), {"sleep_s": 0.1}),
+        (_oom_first, (str(tmp_path), 2), {}),
+    ]
+    results = utils.submit_gpu_batch(
+        group, jobs, size=0,
+        vram_profiles=[("light", 1400 * mib), ("heavy", 3300 * mib), ("light", 1400 * mib)],
+        on_activity=activity.append, on_notice=notices.append,
+        on_result=lambda index, _: completed.append(index),
+    )
+    assert results == [0, 10, 20]
+    assert max(activity) == 2
+    assert completed[0] == 0
+    assert [_runs(tmp_path, index) for index in range(3)] == [1, 1, 2]
+    assert len(notices) == 1 and "larger VRAM reservation" in notices[0]
+    assert (tmp_path / ".tmp/worker-locks/solver-vram.json").read_text() == "{}"
+
+
+def test_adaptive_queue_retries_both_ooms_in_one_wave(tmp_path, group, monkeypatch):
+    import concurrent.futures
+
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    wait = concurrent.futures.wait
+    monkeypatch.setattr(
+        concurrent.futures, "wait",
+        lambda futures, **_: wait(futures, return_when=concurrent.futures.ALL_COMPLETED),
+    )
+    monkeypatch.setattr(solver_queue, "PROJECT", tmp_path)
+    monkeypatch.setattr(
+        solver_queue, "solver_vram_snapshot",
+        lambda: solver_queue.VramSnapshot(7000 * mib, 12000 * mib, {}, "GPU-test"),
+    )
+    monkeypatch.setattr(gpu, "_solver_memory_low", lambda: False)
+    monkeypatch.setattr(gpu, "SOLVER_JOB_ATTEMPTS", 1)
+
+    jobs = [(_oom_first, (str(tmp_path), index), {}) for index in range(2)]
+    assert utils.submit_gpu_batch(
+        group, jobs, size=2, vram_profiles=[("same", 3000 * mib)] * len(jobs)
+    ) == [0, 10]
+    assert [_runs(tmp_path, index) for index in range(2)] == [2, 2]
+
+
+def test_admission_accounts_for_pending_vram_in_another_batch(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    monkeypatch.setattr(solver_queue, "PROJECT", tmp_path)
+    first = solver_queue.SolverVram([("scene", 2000 * mib)])
+    second = solver_queue.SolverVram([("other", 1000 * mib)])
+    first.snapshot = second.snapshot = solver_queue.VramSnapshot(
+        5000 * mib, 9000 * mib, {17: 500 * mib}, "GPU-test",
+    )
+    try:
+        with first.admission() as leases:
+            first.publish(leases, {None: (0, 0, 0.0)}, [SimpleNamespace(_processes={17: None})])
+        with second.admission() as leases:
+            second.read_reservations(leases)
+            assert second.available({}, []) == (5000 - 512 - 1500) * mib
+    finally:
+        first.close()
+
+
+def test_vram_profile_keeps_the_measured_peak_after_buffers_are_freed(monkeypatch):
+    from types import SimpleNamespace
+
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    vram = solver_queue.SolverVram([("deep", 2500 * mib), ("shallow", 1800 * mib)])
+    pool = SimpleNamespace(_processes={17: None})
+    for used in (6000, 1200):
+        snapshot = solver_queue.VramSnapshot(11000 * mib, 16000 * mib, {17: used * mib})
+        monkeypatch.setattr(solver_queue, "solver_vram_snapshot", lambda snapshot=snapshot: snapshot)
+        vram.sample({None: (0, 0, 0.0)}, [pool])
+    assert vram.demand(0) == 6600 * mib
+    assert vram.demand(1) == 1800 * mib
+
+
+def test_cold_context_does_not_lower_reservation_before_job_finishes(monkeypatch):
+    from types import SimpleNamespace
+
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    initial = 3072 * mib
+    vram = solver_queue.SolverVram([("replay", initial)] * 10)
+    slots = [SimpleNamespace(_processes={pid: None}) for pid in range(10, 19)]
+    running = {i: (i, i, 0.0) for i in range(len(slots))}
+    for used, free in ((530, 26000), (2200, 11000)):
+        snapshot = solver_queue.VramSnapshot(
+            free * mib, 32607 * mib, {pid: used * mib for pid in range(10, 19)}
+        )
+        monkeypatch.setattr(solver_queue, "solver_vram_snapshot", lambda snapshot=snapshot: snapshot)
+        vram.sample(running, slots)
+        if used == 530:
+            vram.finish(0)
+        assert vram.demand(9) == initial
+        assert vram.available(running, slots) < initial
+    vram.finish(0)
+    assert vram.demand(9) == 2420 * mib
+    assert vram.available(running, slots) >= vram.demand(9)
+
+
+def test_ooms_from_one_admission_wave_do_not_accumulate_reservations():
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    initial = 3072 * mib
+    vram = solver_queue.SolverVram([("replay", initial)] * 5)
+    for index in range(4):
+        vram.out_of_memory(index, None, "CUDA out of memory", initial)
+    assert vram.demand(4) == initial + 512 * mib
+    vram.out_of_memory(4, None, "CUDA out of memory", vram.demand(4))
+    assert vram.demand(4) == initial + 1024 * mib
+
+
+def test_smaller_followup_batch_keeps_the_warm_fleet(tmp_path, group, monkeypatch):
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    monkeypatch.setattr(gpu, "_solver_memory_low", lambda: False)
+    monkeypatch.setattr(
+        solver_queue, "solver_vram_snapshot",
+        lambda: solver_queue.VramSnapshot(8000 * mib, 16000 * mib, {}, "GPU-test"),
+    )
+    assert utils.submit_gpu_batch(group, _jobs(tmp_path, 3), size=3) == [0, 10, 20]
+    pools = utils._gpu_pool_store()["pools"][group]
+    assert len(pools) == 3
+    warm_pid = _pid(tmp_path, 0)
+
+    follow = tmp_path / "follow"
+    follow.mkdir()
+    key = f"follow-{os.getpid()}-{time.time_ns()}"
+    # An additional method runs one job on the group after a solve. It must
+    # reuse a warm worker, not shut the other two down and reload later.
+    assert utils.submit_gpu_batch(
+        group, _jobs(follow, 1), size=1,
+        vram_profiles=[(key, 1000 * mib)],
+    ) == [0]
+    pools = utils._gpu_pool_store()["pools"][group]
+    assert len(pools) == 3
+    assert _pid(follow, 0) == warm_pid
+    # The scene is remembered on the child that holds it, and only there.
+    assert pools[0]._solver_profile == key
+    assert getattr(pools[1], "_solver_profile", None) is None
+
+
+def test_failing_vram_batch_clears_the_kept_warm_fleet(
+    tmp_path, group, monkeypatch
+):
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    monkeypatch.setattr(gpu, "_solver_memory_low", lambda: False)
+    monkeypatch.setattr(
+        solver_queue, "solver_vram_snapshot",
+        lambda: solver_queue.VramSnapshot(8000 * mib, 16000 * mib, {}, "GPU-test"),
+    )
+    assert utils.submit_gpu_batch(group, _jobs(tmp_path, 3), size=3) == [0, 10, 20]
+    assert len(utils._gpu_pool_store()["pools"][group]) == 3
+    key = f"failing-{os.getpid()}-{time.time_ns()}"
+    with pytest.raises(ValueError):
+        utils.submit_gpu_batch(
+            group, [(_fail_fast, (str(tmp_path), 0, 0), {})], size=1,
+            vram_profiles=[(key, 1000 * mib)],
+        )
+    # A failed batch still frees the whole card before the caller retries,
+    # including the workers that were only kept warm.
+    assert utils._gpu_pool_store()["pools"].get(group, []) == []
+
+
+def test_vram_ledger_keeps_the_measured_peak_between_batches(monkeypatch):
+    from types import SimpleNamespace
+
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    key = f"scene-{os.getpid()}-{time.time_ns()}"
+    initial = 60 * 1024 * mib
+    ledger = solver_queue.process_vram_ledger()
+    pool = SimpleNamespace(_processes={17: None})
+    snapshot = solver_queue.VramSnapshot(
+        20000 * mib, 32000 * mib, {17: 14000 * mib}, "GPU-test"
+    )
+    monkeypatch.setattr(solver_queue, "solver_vram_snapshot", lambda: snapshot)
+    first = solver_queue.SolverVram([(key, initial)], ledger=ledger)
+    first.sample({None: (0, 0, 0.0)}, [pool])
+    first.finish(0)
+
+    # The next batch's profiles are new, but the scene is still loaded, so
+    # the measured peak must replace the cold 60 GiB estimate.
+    second = solver_queue.SolverVram([(key, initial)], ledger=ledger)
+    second.snapshot = snapshot
+    assert second.demand(0) == 15400 * mib
+    assert second.demand(0) < initial
+
+
+def test_warm_worker_profile_survives_into_the_next_batch(
+    tmp_path, group, monkeypatch
+):
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    monkeypatch.setattr(gpu, "_solver_memory_low", lambda: False)
+
+    def snapshot():
+        processes = {}
+        for pool in utils._gpu_pool_store()["pools"].get(group, []):
+            for pid in getattr(pool, "_processes", None) or {}:
+                processes[pid] = 14000 * mib
+        return solver_queue.VramSnapshot(
+            20000 * mib, 32000 * mib, processes, "GPU-test"
+        )
+
+    monkeypatch.setattr(solver_queue, "solver_vram_snapshot", snapshot)
+    initial = 60 * 1024 * mib
+    witness = (f"warm-{os.getpid()}-{time.time_ns()}", initial)
+    assert utils.submit_gpu_batch(
+        group,
+        [(_job, (str(tmp_path), 0), {"sleep_s": 0.8}),
+         (_job, (str(tmp_path), 1), {})],
+        size=1, vram_profiles=[witness] * 2,
+    ) == [0, 10]
+    warm_pid = _pid(tmp_path, 0)
+
+    follow = tmp_path / "follow"
+    follow.mkdir()
+    # With the measured peak on the ledger the warm child is admitted as
+    # it is; a forgotten profile would force the cold 60 GiB probe that
+    # drops it and reloads the scene in a new process.
+    assert utils.submit_gpu_batch(
+        group, _jobs(follow, 1), size=1, vram_profiles=[witness],
+    ) == [0]
+    assert _pid(follow, 0) == warm_pid
+    assert len(utils._gpu_pool_store()["pools"][group]) == 1
+
+
+def test_cpu_only_run_keeps_parallelism_without_a_gpu_snapshot(
+    tmp_path, group, monkeypatch
+):
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    monkeypatch.setattr(gpu, "_solver_memory_low", lambda: False)
+    monkeypatch.setattr(solver_queue, "solver_vram_snapshot", lambda: None)
+    monkeypatch.setattr(gpu, "gpu_disabled", lambda: True)
+    activity = []
+    jobs = [(_job, (str(tmp_path), index), {"sleep_s": 0.5}) for index in range(4)]
+    assert utils.submit_gpu_batch(
+        group, jobs, size=4,
+        vram_profiles=[("cpu", 1000 * mib)] * len(jobs),
+        on_activity=activity.append,
+    ) == [0, 10, 20, 30]
+    # No card to share, so CUDA_VISIBLE_DEVICES="" may still use the CPU
+    # capacity the caller asked for.
+    assert max(activity) == 4
+
+
+def test_unobservable_gpu_runs_one_job_at_a_time(tmp_path, group, monkeypatch):
+    from utils import solver_queue
+
+    mib = solver_queue.MiB
+    monkeypatch.setattr(gpu, "_solver_memory_low", lambda: False)
+    monkeypatch.setattr(solver_queue, "solver_vram_snapshot", lambda: None)
+    monkeypatch.setattr(gpu, "gpu_disabled", lambda: False)
+    activity = []
+    jobs = [(_job, (str(tmp_path), index), {"sleep_s": 0.2}) for index in range(3)]
+    assert utils.submit_gpu_batch(
+        group, jobs, size=3,
+        vram_profiles=[("gpu", 1000 * mib)] * len(jobs),
+        on_activity=activity.append,
+    ) == [0, 10, 20]
+    assert max(activity) == 1
+
+
+def test_contended_job_does_not_block_the_queue_behind_it():
+    from types import SimpleNamespace
+
+    from utils.solver_queue import admission_candidates
+
+    done = SimpleNamespace(done=lambda: True)
+    pending = SimpleNamespace(done=lambda: False)
+    # Job 0 is still waiting for its peer and has lost twice; jobs 1 and 2
+    # are ready and must not wait behind it.
+    assert list(admission_candidates([0, 1, 2], [2, 0, 0], {0: (pending,)}, True)) == [1, 2]
+    # Its solo turn is the only time it is admitted: while a sibling still
+    # runs, even a landed peer does not reopen concurrent admission for it.
+    assert list(admission_candidates([0], [2], {0: (done,)}, True)) == []
+    # With nothing running the contended job gets its solo turn.
+    assert list(admission_candidates([0, 1], [2, 0], {}, False)) == [0, 1]
+
+
 def test_failing_batch_kills_its_running_children(tmp_path, group, monkeypatch):
     monkeypatch.setattr(gpu, "_solver_memory_low", lambda: False)
     jobs = [
         (_job, (str(tmp_path), 0), {"sleep_s": 30.0}),
-        (_fail_fast, (str(tmp_path), 1), {}),
+        (_fail_fast, (str(tmp_path), 1, 0), {}),
     ]
     t0 = time.time()
     with pytest.raises(ValueError):

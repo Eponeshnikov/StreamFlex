@@ -25,6 +25,7 @@ _CONFIG_ACRONYMS = {
     "ofdm": "OFDM",
     "qam": "QAM",
     "rx": "RX",
+    "rt": "RT",
     "snr": "SNR",
     "tx": "TX",
 }
@@ -75,6 +76,8 @@ def format_config_value(key: object, value: object) -> str:
     key_l = str(key).lower()
     if value is None:
         return "Not set"
+    if key_l == "rt_engine":
+        return str(value)
     if isinstance(value, (bool, np.bool_)):
         return "Enabled" if value else "Disabled"
     if isinstance(value, np.ndarray):
@@ -166,6 +169,7 @@ def format_config_summary(
     )
     priority = (
         "channel_backend",
+        "rt_engine",
         "model_type",
         "model",
         "modulation",
@@ -176,7 +180,10 @@ def format_config_summary(
         "delay_spread",
     )
     details = []
+    has_rt_engine = False
     for key in priority:
+        if key == "model_type" and has_rt_engine:
+            continue
         for stage in reversed(stages or [current]):
             params = (
                 stage.get("parameters", {}) if isinstance(stage, dict) else {}
@@ -185,6 +192,7 @@ def format_config_summary(
                 details.append(
                     f"{humanize_config_name(key)}: {format_config_value(key, params[key])}"
                 )
+                has_rt_engine |= key == "rt_engine"
                 break
         if len(details) == 4:
             break

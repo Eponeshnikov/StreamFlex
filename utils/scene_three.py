@@ -280,12 +280,19 @@ def _ground_priority(trace) -> int:
     return 0
 
 
+def _trace_array(value, dtype):
+    """Read coordinates before or after a Plotly figure crosses a process boundary."""
+    if isinstance(value, dict) and "bdata" in value and "dtype" in value:
+        value = np.frombuffer(base64.b64decode(value["bdata"]), dtype=np.dtype(value["dtype"]))
+    return np.asarray(() if value is None else value, dtype=dtype)
+
+
 def _mesh_entries(trace) -> list[dict]:
-    x = np.asarray(trace.x, dtype=np.float32)
+    x = _trace_array(trace.x, np.float32)
     if x.size == 0 or trace.i is None:
         return []
-    positions = np.stack([x, np.asarray(trace.y, dtype=np.float32), np.asarray(trace.z, dtype=np.float32)], 1)
-    faces = np.stack([np.asarray(trace[c], dtype=np.uint32) for c in "ijk"], 1)
+    positions = np.stack([x, _trace_array(trace.y, np.float32), _trace_array(trace.z, np.float32)], 1)
+    faces = np.stack([_trace_array(trace[c], np.uint32) for c in "ijk"], 1)
     colors = None
     if trace.facecolor is not None and len(trace.facecolor):
         # Per-face colours as vertex colours: the meshes that carry them
@@ -321,7 +328,7 @@ def _coords(trace) -> np.ndarray:
     """
     if trace is None:
         return np.zeros((0, 3), np.float32)
-    cols = [np.asarray(() if getattr(trace, c) is None else getattr(trace, c), np.float32).reshape(-1) for c in "xyz"]
+    cols = [_trace_array(getattr(trace, c), np.float32).reshape(-1) for c in "xyz"]
     n = min(len(c) for c in cols)
     return np.stack([c[:n] for c in cols], 1)
 
@@ -381,7 +388,7 @@ def _instance_track(base, ti: int, per_frame: list[dict]) -> dict[str, Any] | No
     for by_trace in per_frame:
         tr = by_trace.get(ti)
         xyz = _coords(tr)
-        pose = np.asarray(() if tr is None or tr.customdata is None else tr.customdata, np.float32).reshape(-1, 5)
+        pose = _trace_array(tr.customdata if tr is not None else None, np.float32).reshape(-1, 5)
         n = min(len(xyz), len(pose))
         offsets.append(start)
         rows.append(np.column_stack([xyz[:n, :2], pose[:n]]).astype(np.float32))

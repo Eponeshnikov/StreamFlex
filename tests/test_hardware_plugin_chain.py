@@ -355,6 +355,7 @@ def test_real_signal_channelizer_compute_contract():
 UI_HARNESS = r"""
 import importlib.util, sys
 import streamlit as st
+from widget_manager import WidgetManager
 
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -369,7 +370,7 @@ def load(name, path):
 # value is read through the plugin's legacy mapping over
 # ["Disabled", "Fixed SNR", "Thermal Noise + Noise Figure"], so the thermal
 # model is 2 even though the live selectbox only lists the last two.
-class WM:
+class WM(WidgetManager):
     def load_widget_state(self, plugin, name, default):
         if name == "generate_trigger": return [], True
         if name.endswith("_multi_enable_snr"): return True, True

@@ -56,7 +56,7 @@ def _load_cir_plugin_module() -> Any:
     return module
 
 
-def test_releasing_generate_trigger_keeps_saved_visualization(monkeypatch):
+def test_saved_bus_results_are_visible_after_snapshot_restore(monkeypatch):
     module = _load_cir_plugin_module()
     saved = {
         "config_info": {
@@ -68,7 +68,7 @@ def test_releasing_generate_trigger_keeps_saved_visualization(monkeypatch):
     monkeypatch.setattr(
         module,
         "st",
-        SimpleNamespace(session_state={"_cir_gen_output_cir_test": [saved]}),
+        SimpleNamespace(session_state={}),
     )
     rendered = []
     plugin = SimpleNamespace(
@@ -82,7 +82,9 @@ def test_releasing_generate_trigger_keeps_saved_visualization(monkeypatch):
     }
 
     module.CIRGenerator._run_generation(
-        plugin, None, object(), [config], False, False, None
+        plugin,
+        SimpleNamespace(get_data=lambda key: [saved] if key == "cir_generator" else None),
+        object(), [config], False, False, None,
     )
 
     assert len(rendered) == 1
@@ -257,6 +259,39 @@ def test_rt_duplex_widgets_disabled_until_time_division_selected():
     # Generation timing stays editable — duplex no longer forces N = 1.
     assert not widgets["Number of Time Steps"].disabled
     assert not widgets["Sampling Frequency (Hz)"].disabled
+
+
+def test_rt_engine_switch_keeps_common_and_engine_settings():
+    from testlib import run_app
+
+    at = run_app(
+        ["cir"],
+        {CIR: {"config_0_model_type": RT_MODEL_INDEX}},
+        global_trigger=False,
+    )
+    key = f"{CIR}_config_0_"
+    engine = key + "rt_engine_single"
+    rays = key + "differt_num_rays_single"
+    limit = key + "differt_max_num_candidates_single"
+    frequency = key + "frequency_single"
+    at.number_input(key=frequency).set_value(3.7e9).run()
+    at.selectbox(key=engine).select("DiffeRT").run()
+    assert at.number_input(key=key + "differt_batch_size_single").value == 512
+    assert any("select iso".casefold() in item.value.casefold() for item in at.warning)
+    at.number_input(key=rays).set_value(12288).run()
+    at.number_input(key=limit).set_value(0).run()
+    at.selectbox(key=engine).select("WiTwin Channel").run()
+    assert not any(widget.key == rays for widget in at.number_input)
+    assert at.checkbox(key=key + "witwin_coupled_paths_single").value is False
+    at.selectbox(key=engine).select("WiTwin Maxwell").run()
+    assert at.number_input(key=key + "maxwell_cell_size_m_single").value == 0
+    at.selectbox(key=engine).select("DiffeRT").run()
+    assert at.number_input(key=rays).value == 12288
+    assert at.number_input(key=limit).value == 0
+    at.selectbox(key=engine).select("Sionna RT").run()
+    assert not any(widget.key == rays for widget in at.number_input)
+    assert at.number_input(key=frequency).value == 3.7e9
+    assert not at.exception
 
 
 def test_rt_duplex_widgets_enable_with_mode_and_evolution():
@@ -668,7 +703,7 @@ def test_child_reuses_one_channel_per_parameter_set():
 
 def _list_mode_ws(param: str, value: Any, **kw):
     """Widget state with "Use list input" on for one parameter."""
-    ws: dict[str, Any] = dict(cir_tdl_ws(**kw))
+    ws: dict[str, Any] = dict(cir_tdl_ws(**kw)[CIR])
     ws[f"config_0_{param}_multi_toggle"] = True
     ws[f"config_0_{param}_multi"] = value
     return {CIR: ws}
@@ -1047,6 +1082,8 @@ def _window(n_rx, n_paths, first_rx, paths_value):
     annotations = {
         "path_interaction_chain": np.full(shape, first_rx + 1, dtype=np.int64),
         "path_interaction_depth": np.ones(shape, dtype=np.uint8),
+        "path_points": np.full(shape + (2, 3), first_rx + 2, dtype=np.float32),
+        "path_angles": np.full(shape + (4,), first_rx + 3, dtype=np.float32),
         "interaction_encoding": {"nibble_bits": 4},
     }
     return (a, tau, meta, mask, {"side_order": ["forward_ab"]}, {}, annotations)
@@ -1075,6 +1112,11 @@ def test_windows_are_padded_to_the_widest_before_they_are_joined():
     # Receivers stay in their own order, and the metadata follows them.
     assert [float(v) for v in meta[0, :, 0, 0, 0, 0]] == [0, 0, 2, 2, 2]
     assert annotations["path_interaction_chain"][0, 0, 0, 0, 0, 3] == 0
+    assert annotations["path_points"].shape == (1, 5, 1, 1, 1, 5, 2, 3)
+    assert annotations["path_angles"].shape == (1, 5, 1, 1, 1, 5, 4)
+    assert annotations["path_points"][0, 0, 0, 0, 0, 0, 0, 0] == 2
+    assert np.isnan(annotations["path_points"][0, 0, 0, 0, 0, 3, 0, 0])
+    assert np.isnan(annotations["path_angles"][0, 0, 0, 0, 0, 3, 0])
     assert annotations["interaction_encoding"] == {"nibble_bits": 4}
     assert duplex == {"side_order": ["forward_ab"]}
     assert diagnostics["rx_windows"] == [[0, 2], [2, 5]]

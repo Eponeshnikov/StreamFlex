@@ -18,11 +18,31 @@ from testlib import (
     to_complex,
 )
 
+from utils.config_display import format_config_summary
+
 CHAIN = ["gold", "iq", "pulse", "cir", "channel"]
 
 # Test (Demo) channel: ray 1 (gain 1.0) at 0 s, ray 2 (gain 0.5) at 2 µs.
 # fs = symbol_rate (1e6) × sps (4) = 4 MHz → ray-2 delay is 8 samples.
 DELAY_SAMPLES = 8
+
+
+def test_result_labels_identify_the_upstream_ray_tracer():
+    cir = {
+        "plugin_key": "cir_generator",
+        "parameters": {"model_type": "Sionna Ray Tracing", "rt_engine": "DiffeRT"},
+    }
+    channel = {
+        "plugin_key": "signal_channelizer",
+        "parameters": {"channel_backend": "delay_and_sum"},
+        "source_info": [cir],
+    }
+    receiver = {"plugin_key": "optimal_receiver", "source_info": [channel]}
+    for config in (channel, receiver):
+        label = format_config_summary(config, 0)
+        assert "RT Engine: DiffeRT" in label
+        assert "Channel Backend: Delay And Sum" in label
+        assert "Sionna Ray Tracing" not in label
 
 
 def _run_channel(chan_states=None, cir_states=None):
