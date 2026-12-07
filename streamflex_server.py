@@ -20,6 +20,19 @@ from project_paths import data_path_candidates
 LOOPBACK = "127.0.0.1"
 
 
+def _raise_file_descriptor_limit() -> None:
+    """Leave room for mapped trajectory arrays, sockets and solver pipes."""
+    try:
+        import resource
+    except ImportError:  # Unix resource limits are absent on Windows.
+        return
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = 16_384 if hard == resource.RLIM_INFINITY else min(16_384, hard)
+    if soft != resource.RLIM_INFINITY and soft < target:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+
+
 class _StreamFlexServer(uvicorn.Server):
     def __init__(self, config: uvicorn.Config, base_url: str) -> None:
         super().__init__(config)
@@ -102,6 +115,7 @@ def main(lan_address: IPv4Address | None, **flag_options: object) -> None:
             ) from error
     if lan_address.is_unspecified:
         raise click.BadParameter("Select a single LAN address", param_hint="lan_address")
+    _raise_file_descriptor_limit()
     serve(lan_address)
 
 

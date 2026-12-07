@@ -391,6 +391,7 @@ SOLVER_TRIM_HEADROOM_BYTES = 6 * 1024**3
 SOLVER_TRIM_HEADROOM_FRACTION = 0.05
 #: How often the headroom is read while a batch runs.
 SOLVER_MEMORY_POLL_S = 5.0
+_SOLVER_SCENE_STARTUP_RSS: dict[str, int] = {}
 #: Runs of one job (the first included) before its failure is the batch's.
 SOLVER_JOB_ATTEMPTS = 3
 #: A slot whose job ran the card out of memory next to its siblings waits
@@ -504,7 +505,7 @@ def gpu_memory_held_by_others():
 
 def submit_gpu_batch(
     group, jobs, *, size, on_result=None, on_wait=None, on_notice=None,
-    vram_profiles=None, on_activity=None, worker_env=None,
+    vram_profiles=None, on_activity=None, worker_env=None, startup_scene=None,
 ):
     """Run several solver jobs across a group's own children, in parallel.
 
@@ -546,6 +547,9 @@ def submit_gpu_batch(
     pair. Admission then uses measured free VRAM and per-process peaks;
     ``size=0`` uses the CPU limit. Jobs and their arguments are ready before
     dispatch, and a slot is refilled before invoking the progress callback.
+    When ``startup_scene`` is supplied, the first worker measures its scene
+    import peak. Cold starts reserve the remaining RAM until they report
+    progress. Warm workers keep drawing jobs during a scene import.
     """
     import time as _time
     from concurrent.futures import FIRST_COMPLETED, BrokenExecutor, wait
@@ -587,6 +591,7 @@ def submit_gpu_batch(
 
     def _drop(slot, replace):
         """Kill a slot's child; give the slot a fresh one or close it."""
+        starting.pop(slot, None)
         old = slots[slot]
         fresh = _new_pool() if replace else None
         slots[slot] = fresh
@@ -627,6 +632,39 @@ def submit_gpu_batch(
     oom_peers = set()
     ram_limit = size
     activity = None
+    starting = {}
+
+    def _startup_headroom():
+        if startup_scene is None:
+            return True
+        import psutil
+
+        active = {slot for _, slot, _ in inflight.values()}
+        resident = {}
+        for slot, (index, peak) in tuple(starting.items()):
+            rss = 0
+            for pid in SolverVram._pids(slots[slot]):
+                try:
+                    rss += psutil.Process(pid).memory_info().rss
+                except psutil.Error:
+                    continue
+            peak = max(peak, rss)
+            progress = (jobs[index][2] or {}).get("progress_path")
+            if slot not in active or (progress and os.path.exists(progress)):
+                _SOLVER_SCENE_STARTUP_RSS[startup_scene] = max(
+                    peak, _SOLVER_SCENE_STARTUP_RSS.get(startup_scene, 0),
+                )
+                starting.pop(slot)
+            else:
+                starting[slot] = (index, peak)
+                resident[slot] = rss
+        measured = _SOLVER_SCENE_STARTUP_RSS.get(startup_scene, 0)
+        if not measured:
+            return not starting
+        estimate = max(2 * 1024**3, measured * 5 // 4)
+        reserved = sum(max(0, estimate - rss) for rss in resident.values())
+        headroom, _ = solver_memory_headroom()
+        return headroom is None or headroom >= SOLVER_TRIM_HEADROOM_BYTES + estimate + reserved
 
     def _open(slot):
         slots[slot] = _new_pool()
@@ -690,6 +728,7 @@ def submit_gpu_batch(
             )):
                 break
             room = vram.available(inflight, slots)
+            can_start_cold = _startup_headroom()
             pair = None
             for index in admission_candidates(
                 queue, contended_ooms, waits_for, bool(inflight)
@@ -701,6 +740,8 @@ def submit_gpu_batch(
                                    slots[s] is not None),
                 )
                 resident = vram.resident(slots[slot]) if _profile(slot) == key else 0
+                if inflight and _profile(slot) != key and not can_start_cold:
+                    continue
                 if room is None or max(0, vram.demand(index) - resident) <= room:
                     pair = (index, slot)
                     break
@@ -732,6 +773,8 @@ def submit_gpu_batch(
             idle.remove(slot)
             if slots[slot] is None:
                 _open(slot)
+            if startup_scene is not None and _profile(slot) != vram.profiles[index][0]:
+                starting[slot] = (index, 0)
             _feed(slot, index)
             if contended_ooms[index] >= 2:
                 break

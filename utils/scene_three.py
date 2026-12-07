@@ -31,6 +31,7 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Sequence
 from typing import Any, Literal
 
 import numpy as np
@@ -524,9 +525,11 @@ def _animation(fig) -> tuple[dict[str, Any] | None, set[int]]:
     }, set(animated)
 
 
-def figure_manifest(fig) -> dict[str, Any]:
+def figure_manifest(
+    fig, *, meshes: Sequence[dict[str, Any]] = (), focus_on_items: bool = False
+) -> dict[str, Any]:
     """What the three.js component needs from a Plotly 3D figure."""
-    meshes, items = [], []
+    meshes, items = list(meshes), []
     animation, animated = _animation(fig)
     for index, trace in enumerate(fig.data):
         if trace.type == "mesh3d":
@@ -544,6 +547,7 @@ def figure_manifest(fig) -> dict[str, Any]:
         "animation": animation,
         "animation_key": _manifest_key(animation),
         "notes": notes,
+        "focus_on_items": focus_on_items,
     }
 
 
@@ -769,8 +773,10 @@ function applyMaterials(v) {
 }
 
 function fit(v) {
-  const box = new v.lib.THREE.Box3().setFromObject(v.groups.meshes);
-  if (box.isEmpty()) box.setFromObject(v.groups.items);
+  const first = v.focusOnItems ? v.groups.items : v.groups.meshes;
+  const second = v.focusOnItems ? v.groups.meshes : v.groups.items;
+  const box = new v.lib.THREE.Box3().setFromObject(first);
+  if (box.isEmpty()) box.setFromObject(second);
   if (box.isEmpty()) return;
   const c = box.getCenter(new v.lib.THREE.Vector3());
   const size = box.getSize(new v.lib.THREE.Vector3());
@@ -1073,6 +1079,7 @@ export default function (component) {
       v = makeViewer(root, lib);
       viewers.set(parentElement, v);
     }
+    v.focusOnItems = data.focus_on_items;
     legend(v, data);
     updateItems(v, data);
     updateAnimation(v, data).catch((e) => { root.querySelector(".sf3d-status").textContent = String(e); });
@@ -1106,13 +1113,14 @@ _COMPONENT = component(
 )
 
 
-def three_chart(fig, *, key: str, height: int = 750) -> None:
+def three_chart(fig, *, key: str, height: int = 750, meshes=(), focus_on_items: bool = False) -> None:
     """Draw a Plotly 3D figure with three.js (see the module docstring)."""
     problem = three_ready()
     if problem:
         st.warning(problem)
         return
-    _COMPONENT(data=figure_manifest(fig), key=key, height=int(height))
+    data = figure_manifest(fig, meshes=meshes, focus_on_items=focus_on_items)
+    _COMPONENT(data=data, key=key, height=int(height))
 
 
 # --------------------------------------------------------------------------

@@ -81,6 +81,25 @@
         "medium_dry_ground": {"s": 0.4, "xpd": 0.2, "pattern": "lambertian"},
         "wet_ground": {"s": 0.3, "xpd": 0.15, "pattern": "lambertian"}
       }
+    },
+    {
+      "name": "wiworld_0950_kazan",
+      "label": "WiWorld 0950 for Kazan LOD3",
+      "description": "WiWorld 0950 diffuse-scattering settings mapped to Kazan scene material IDs.",
+      "table": {
+        "concrete": {"s": 0.245, "pattern": "directive", "alpha_r": 10},
+        "concrete_2": {"s": 0.245, "pattern": "directive", "alpha_r": 13},
+        "brick": {"s": 0.2962, "pattern": "directive", "alpha_r": 7},
+        "asphalt": {"s": 0.63, "pattern": "directive", "alpha_r": 2},
+        "medium_dry_ground": {"s": 0.75, "pattern": "directive", "alpha_r": 2},
+        "medium_dry_ground_2": {"s": 0.75, "pattern": "directive", "alpha_r": 2},
+        "very_dry_ground": {"s": 0.75, "pattern": "directive", "alpha_r": 3},
+        "foliage": {"s": 0.645, "pattern": "lambertian"},
+        "metal": {"s": 0.08, "pattern": "backscattering", "alpha_r": 14, "alpha_i": 14, "lambda_": 0.5},
+        "metal_2": {"s": 0.08, "pattern": "backscattering", "alpha_r": 14, "alpha_i": 14, "lambda_": 0.5},
+        "m_frame_metal": {"s": 0.3, "pattern": "backscattering", "alpha_r": 14, "alpha_i": 14, "lambda_": 0.5},
+        "m_facade_metal": {"s": 0.3, "pattern": "backscattering", "alpha_r": 14, "alpha_i": 14, "lambda_": 0.5}
+      }
     }
   ]
 }
