@@ -36,6 +36,11 @@ pages:
     title_ru: "Документация"
     url_path: "documentation"
     icon: ":material/menu_book:"
+  private_data_center.py:
+    title: "Data Center"
+    title_ru: "Центр данных"
+    url_path: "data_center"
+    icon: ":material/database:"
   private_cir_comparison.py:
     title: "CIR Lab"
     url_path: "cir_lab"
