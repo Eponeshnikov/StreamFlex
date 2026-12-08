@@ -16,7 +16,7 @@ from streamlit.runtime.pages_manager import PagesManager
 from streamlit.web.bootstrap import load_config_options
 from streamlit.web.cli import configurator_options
 
-from project_paths import data_path_candidates
+from project_paths import APP_LOCAL_DIR, data_path_candidates
 
 LOOPBACK = "127.0.0.1"
 
@@ -116,9 +116,12 @@ def serve(lan_address: IPv4Address) -> None:
 def main(lan_address: IPv4Address | None, **flag_options: object) -> None:
     load_config_options(flag_options)
     if lan_address is None:
-        configured = st.get_option("server.address") or LOOPBACK
+        configured = st.get_option("server.address")
+        host_address = APP_LOCAL_DIR / "host/lan_address"
+        if not configured and host_address.is_file():
+            configured = host_address.read_text(encoding="utf-8").strip()
         try:
-            lan_address = IPv4Address(configured)
+            lan_address = IPv4Address(configured or LOOPBACK)
         except ValueError as error:
             raise click.BadParameter(
                 "Select a single LAN IPv4 address", param_hint="server.address"

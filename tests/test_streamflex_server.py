@@ -16,11 +16,12 @@ from streamflex_server import LOOPBACK, _StreamFlexServer, restrict_agent_api
 
 
 @pytest.mark.parametrize("configured", [None, "127.0.0.2"])
-def test_launcher_keeps_streamlit_environment_options(monkeypatch, configured):
+def test_launcher_keeps_streamlit_environment_options(tmp_path, monkeypatch, configured):
     load_options = Mock()
     serve = Mock()
     monkeypatch.setattr(streamflex_server, "load_config_options", load_options)
     monkeypatch.setattr(streamflex_server, "serve", serve)
+    monkeypatch.setattr(streamflex_server, "APP_LOCAL_DIR", tmp_path)
     monkeypatch.setattr(streamflex_server.st, "get_option", lambda name: configured)
     result = CliRunner().invoke(
         streamflex_server.main,

@@ -174,20 +174,14 @@ logs/
 analytics
 *.code-workspace
 !/StreamFlex.code-workspace
-# pages/ is a SEPARATE git repo (pages/.git). The main repo tracks ONLY the
-# public files whitelisted below; everything else under pages/ (private_*,
-# key_generation/, global_analysis/, first_*, filter_specs.py, README.md,
-# .gitignore, ...) belongs to the pages repo.
+# Pages is installed as a separate repository.
 /pages/*
 !/pages/.gitkeep
-!/pages/plotly_style_configurator.py
-!/pages/csv_plot_editor.py
-!/pages/csv_plot_editor_format.md
-/configs/sweep/
+/configs/
+/.streamlit/
 other_docs
 # Scene definitions and meshes are local inputs.
 /sionna-scenes/*
-!/sionna-scenes/README.md
 *.ply
 *.json
 test*
@@ -201,15 +195,6 @@ test*
 
 # Local documentation drafts.
 /docs/drafts/
-/configs/local_pages.toml
-# Per-folder verdicts from the Data Center page: local state, not a setting.
-/configs/data_center_marks.json
-!/configs/material_scattering.json
-!/configs/parked_cars.json
-!/configs/path_aliases.json
-
-# Keep the legacy symlink for archived Indoor CIR Lab scripts.
-!/output_data/notes/rt_1405_20261127
 
 # Локальные файлы AI-ассистентов и агентов: не часть программы.
 CLAUDE.md
@@ -246,4 +231,3 @@ static/scene3d/
 # Measured datasets (tens of GB) live inside the project but never in Git.
 # Tracked instead: dataset_tools/ (sources, manifests, readers) and the page code.
 /datasets/*
-!/datasets/README.md

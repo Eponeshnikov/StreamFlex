@@ -8,6 +8,8 @@ import os
 import numpy as np
 import streamlit as st
 
+from project_paths import config_path
+
 # --- UTILITY FUNCTIONS ---
 
 _CONFIG_ACRONYMS = {
@@ -243,7 +245,7 @@ def unflatten_dict(d: dict) -> dict:
 
 
 @st.cache_data
-def find_plotly_configs(config_dir: str = "configs/plotly") -> list[str]:
+def find_plotly_configs(config_dir: str = os.fspath(config_path("plotly"))) -> list[str]:
     """Finds all .json configuration files in the specified directory."""
     if not os.path.isdir(config_dir):
         return []
@@ -257,15 +259,15 @@ def find_plotly_configs(config_dir: str = "configs/plotly") -> list[str]:
 @st.cache_data
 def load_plot_config(config_name: str) -> dict:
     """Loads a specific plot configuration file."""
-    config_path = os.path.join("configs", "plotly", f"{config_name}.json")
-    if not os.path.exists(config_path):
-        st.error(f"Configuration file not found at: `{config_path}`")
+    path = config_path(f"plotly/{config_name}.json")
+    if not path.is_file():
+        st.error(f"Configuration file not found at: `{path}`")
         return {"light": {}, "dark": {}}
     try:
-        with open(config_path, "r") as f:
+        with path.open(encoding="utf-8") as f:
             return json.load(f)
     except json.JSONDecodeError:
         st.error(
-            f"Could not parse `{config_path}`. Please ensure it is a valid JSON file."
+            f"Could not parse `{path}`. Please ensure it is a valid JSON file."
         )
         return {"light": {}, "dark": {}}

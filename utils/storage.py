@@ -6,6 +6,8 @@ from pathlib import Path
 
 import streamlit as st
 
+from project_paths import APP_LOCAL_DIR, secondary_data_root
+
 CACHE_FOLDER = ".cache"
 
 
@@ -21,9 +23,7 @@ CACHE_FOLDER = ".cache"
 PROJECT_STORAGE_ROOT = "output_data"
 CIR_TRAJECTORY_DIR = Path("cir/trajectory")
 DATA_DISK_MOUNT = "/mnt/data"
-DATA_DISK_STORAGE_ROOT = os.path.join(
-    DATA_DISK_MOUNT, "streamflex", "output_data"
-)
+DATA_DISK_STORAGE_ROOT = str(secondary_data_root() / "output_data")
 
 # Label -> root. Insertion order is the order of the segmented control.
 STORAGE_ROOTS: "OrderedDict[str, str]" = OrderedDict(
@@ -43,7 +43,7 @@ STORAGE_ROOT_ENV = "STREAMFLEX_STORAGE_ROOT"
 # reasonable to park them on the big disk while results stay in the project —
 # or the other way round.
 PROJECT_SCRATCH_ROOT = "."
-DATA_DISK_SCRATCH_ROOT = os.path.join(DATA_DISK_MOUNT, "streamflex")
+DATA_DISK_SCRATCH_ROOT = str(secondary_data_root())
 SCRATCH_ROOTS: "OrderedDict[str, str]" = OrderedDict(
     (
         ("Project", PROJECT_SCRATCH_ROOT),
@@ -66,7 +66,10 @@ def _root_status(root: str, project_root: str) -> tuple[bool, str]:
     """
     if root == project_root:
         return True, ""
-    if not os.path.ismount(DATA_DISK_MOUNT):
+    local_disk = APP_LOCAL_DIR / "data_disk"
+    if not os.path.ismount(DATA_DISK_MOUNT) and not (
+        Path(root).is_relative_to(local_disk) and local_disk.is_dir()
+    ):
         return False, f"`{DATA_DISK_MOUNT}` is not mounted"
     # Probe the deepest part of the root that exists rather than creating it:
     # this runs on every rerun, and the writers already build their own

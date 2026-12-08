@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from streamlit.elements.lib.layout_utils import Width
 
+from project_paths import config_path
 from utils.axis_metadata import find_axis_metadata
 from utils.config_display import (
     find_plotly_configs,
@@ -106,7 +107,7 @@ def _custom_plotly_chart_fragment(
         available_configs = find_plotly_configs()
         if not available_configs:
             st.error(
-                "No Plotly configuration files found in `configs/plotly/` directory."
+                f"No Plotly configuration files found in `{config_path('plotly')}`."
             )
             st.info(
                 "To use custom styles, please create a theme using a generator app and save it as a .json file in that folder."

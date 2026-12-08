@@ -5,7 +5,7 @@ from functools import partial
 import streamlit as st
 import yaml  # Required to parse the config file
 
-from project_paths import PROJECT
+from project_paths import PROJECT, config_path
 from session_guard import install_session_guards
 from utils import (
     configure_joblib_temp_folder,
@@ -17,8 +17,6 @@ from utils.i18n import language_picker, tr
 from utils.memmap_scratch import PRIVATE_MEMMAP_DIR
 from utils.storage import all_tmp_dirs
 from utils.workers import sweep_orphaned_process_dirs
-
-PUBLIC_PAGES = {"csv_plot_editor.py", "plotly_style_configurator.py"}
 
 # Every page runs through this entry script, so this is the one place that
 # covers the offline pages too: without it a closed tab aborts a peaks-
@@ -70,16 +68,13 @@ def format_title(filename):
 
 
 # --- Functions for Loading and Applying Config Rules ---
-def load_config(path="configs/page_categories.yaml"):
+def load_config():
     """Loads the category configuration from a YAML file."""
     try:
-        with open(PROJECT / path, "r", encoding="utf-8") as f:
-            return yaml.safe_load(f)
+        with (PROJECT / "pages/navigation.yaml").open(encoding="utf-8") as f:
+            return yaml.safe_load(f) or {"categories": {}}
     except FileNotFoundError:
-        st.error(
-            f"Configuration file not found at '{path}'. Please create it."
-        )
-        return None
+        return {"categories": {}}
     except yaml.YAMLError as e:
         st.error(f"Error parsing YAML file: {e}")
         return None
@@ -158,7 +153,7 @@ if config and "categories" in config:
     excluded_files = set(config.get("exclude", []))
     page_options = config.get("pages", {})
     private_pages = {name for name in page_options if name.startswith("private_")}
-    local_pages = PROJECT / "configs/local_pages.toml"
+    local_pages = config_path("local_pages.toml")
     if local_pages.is_file():
         private_pages = set()
         try:
@@ -172,6 +167,10 @@ if config and "categories" in config:
             private_pages.update(
                 name for name, options in page_options.items()
                 if private_pages.intersection(options.get("replaces", []))
+            )
+            private_pages.update(
+                name for name, options in page_options.items()
+                if options.get("bootstrap")
             )
         except (OSError, ValueError) as error:
             st.error(f"Cannot read the private page selection: {error}")
@@ -187,7 +186,6 @@ if config and "categories" in config:
             and filename not in excluded_files
             and (
                 not filename.startswith("private_")
-                or filename in PUBLIC_PAGES
                 or filename in private_pages
             )
         ):

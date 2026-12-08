@@ -44,6 +44,20 @@ def test_restore_without_autosave_is_a_no_op(tmp_path):
     assert widget == "None"
 
 
+def test_fresh_home_leaves_room_for_restored_autosave(tmp_path):
+    from unittest.mock import Mock
+
+    from state_manager import StateManager
+
+    manager = StateManager(snapshots_dir=str(tmp_path))
+    data = Mock()
+    widgets = Mock()
+    data.export_state.return_value = {}
+    widgets.export_state.return_value = {"plugin": {}}
+    assert manager.autosave(data, widgets, [], include_data=True) is None
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_widgets_only_autosave_leaves_no_data_file(tmp_path):
     """The throttled half is genuinely skipped, not written empty."""
     _run("save_widgets_only", tmp_path)

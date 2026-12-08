@@ -328,7 +328,7 @@ def autosave_state(state_mgr, data_mgr, widget_mgr):
         logger.warning("Autosave disabled for this session: {}", e)
         return
 
-    if include_data:
+    if include_data and duration is not None:
         st.session_state["_autosave_duration"] = duration
         st.session_state["_autosave_written_at"] = time.time()
 

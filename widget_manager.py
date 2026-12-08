@@ -1,5 +1,21 @@
+from pathlib import Path
+
 import streamlit as st
 from loguru import logger
+
+from project_paths import rebase_saved_path
+
+
+def _restored_widget_paths(value):
+    if isinstance(value, str) and value.startswith("/"):
+        return str(rebase_saved_path(Path(value)))
+    if isinstance(value, dict):
+        return {key: _restored_widget_paths(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_restored_widget_paths(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_restored_widget_paths(item) for item in value)
+    return value
 
 
 class WidgetManager:
@@ -238,7 +254,7 @@ class WidgetManager:
                 for plugin_name, widgets in values.items()
                 for name in widgets
             }
-            st.session_state.widget_states = state.copy()
+            st.session_state.widget_states = _restored_widget_paths(state)
             # Clear current_value so widgets re-read from imported widget_states
             # instead of using stale cached values from the previous session
             st.session_state.current_value = {}

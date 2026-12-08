@@ -13,6 +13,8 @@ from typing import Literal, cast, overload
 import numpy as np
 import streamlit as st
 
+from project_paths import resolve_data_path
+
 # --- FILE INPUT WIDGET (upload OR scan a server folder) ---
 
 
@@ -25,6 +27,8 @@ class LocalFile(io.BytesIO):
     """
 
     def __init__(self, path: str):
+        if os.path.isabs(path):
+            path = str(resolve_data_path(path))
         with open(path, "rb") as fh:
             data = fh.read()
         super().__init__(data)
@@ -270,6 +274,8 @@ def read_data(
     data, save_flag, shape=None, dtype: np.dtype | type = np.complex64
 ):
     if save_flag:
+        if os.path.isabs(data):
+            data = str(resolve_data_path(data))
         if data.endswith(".pickle"):
             with open(data, "rb") as file:
                 readed_data = pickle.load(file)

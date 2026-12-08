@@ -24,8 +24,6 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 LAN_ARGS=()
 if [[ -v STREAMFLEX_LAN_ADDRESS ]]; then
     LAN_ARGS=("${STREAMFLEX_LAN_ADDRESS:-127.0.0.1}")
-elif [[ -n "$(ip -4 -o addr show to 192.168.11.167/32 2>/dev/null || true)" ]]; then
-    LAN_ARGS=("192.168.11.167")
 fi
 
 # Dr.Jit (Mitsuba/Sionna) ищет неверсионный libLLVM.so и пути Debian, которых
@@ -54,7 +52,7 @@ else
             | xargs -r rm -f --
     fi
     COMMAND=("$ROOT/.venv/bin/python" "$ROOT/streamflex_server.py"
-        "${LAN_ARGS[@]}" --server.enableAgentApi=true)
+        "${LAN_ARGS[@]}" --server.enableAgentApi=true --server.enableStaticServing=true)
     printf -v launch '%q ' env "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" \
         "DRJIT_LIBLLVM_PATH=${DRJIT_LIBLLVM_PATH:-}" "VIRTUAL_ENV=$ROOT/.venv" \
         "PATH=$ROOT/.venv/bin:$PATH" systemd-run --user --scope --collect \

@@ -8,32 +8,109 @@ from functools import lru_cache
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent
+APP_LOCAL_DIR = PROJECT / "pages/local"
+APP_CONFIG_DIR = APP_LOCAL_DIR / "configs"
+DATA_DISK_MOUNT = Path("/mnt/data")
+MOUNTED_DATA_ROOT = DATA_DISK_MOUNT / "streamflex"
 PEAK_WINDOWS_DIR = "peak_windows"
 PEAK_DATASETS_DIR = "peak_datasets"
 PEAK_WINDOWS_PATH = Path("output_data") / PEAK_WINDOWS_DIR
 PEAK_DATASETS_PATH = Path("output_data") / PEAK_DATASETS_DIR
 
 
-@lru_cache(maxsize=1)
-def _aliases() -> dict[Path, Path]:
-    with (PROJECT / "configs/path_aliases.json").open(encoding="utf-8") as stream:
+def config_path(relative: str | Path) -> Path:
+    """Resolve configuration stored beside the installed application."""
+    return APP_CONFIG_DIR / relative
+
+
+def secondary_data_root() -> Path:
+    if DATA_DISK_MOUNT.is_mount():
+        return MOUNTED_DATA_ROOT
+    return APP_LOCAL_DIR / "data_disk"
+
+
+@lru_cache(maxsize=4)
+def _read_aliases(path: Path, stamp: int) -> dict[Path, Path]:
+    del stamp
+    with path.open(encoding="utf-8") as stream:
         entries = json.load(stream)
-    research = PROJECT / "research/tools/artifact_layout.json"
-    if research.is_file():
-        with research.open(encoding="utf-8") as stream:
-            layout = json.load(stream)
-        entries = layout["migrated"] | layout["aliases"] | entries
     return {Path(old): PROJECT / new for old, new in entries.items()}
 
 
-def resolve_project_path(path: str | Path) -> Path:
+def _aliases() -> dict[Path, Path]:
+    path = config_path("path_aliases.json")
+    try:
+        stamp = path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return {}
+    return _read_aliases(path, stamp)
+
+
+@lru_cache(maxsize=1)
+def _read_origin_records(files: tuple[Path, ...]) -> tuple[tuple[Path, str], ...]:
+    origins = {}
+    for path in files:
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        for root, name in entry.items():
+            if root not in {"project", "data_disk"} or not isinstance(name, str):
+                continue
+            origin = Path(name)
+            if origin.is_absolute() and origin != Path(origin.anchor):
+                origins[origin] = root
+    return tuple(sorted(origins.items(), key=lambda item: -len(item[0].parts)))
+
+
+_PROJECT_ASSETS = frozenset({"datasets", "output_data", "sionna-scenes", "snapshots"})
+
+
+def rebase_saved_path(path: Path) -> Path:
+    """Translate saved data paths from this installation's backup origins."""
+    if not path.is_absolute():
+        return path
+    path = Path(os.path.abspath(path))
+    if path.is_relative_to(PROJECT):
+        return path
+    data_disk = secondary_data_root()
+    if path.is_relative_to(MOUNTED_DATA_ROOT):
+        return data_disk / path.relative_to(MOUNTED_DATA_ROOT)
+    if path.is_relative_to(data_disk):
+        return path
+    records = tuple(sorted(config_path("restored_roots").glob("*.json")))
+    for origin, root in _read_origin_records(records):
+        if not path.is_relative_to(origin):
+            continue
+        suffix = path.relative_to(origin)
+        if not suffix.parts:
+            continue
+        if root == "project" and suffix.parts[0] == "configs":
+            return config_path(suffix.relative_to("configs"))
+        if root == "project" and (
+            suffix.parts[0] in _PROJECT_ASSETS or suffix.is_relative_to("pages/local/configs")
+        ):
+            return PROJECT / suffix
+        if root == "data_disk" and suffix.parts[0] in {"output_data", "archive"}:
+            return data_disk / suffix
+    return path
+
+
+def resolve_project_path(
+    path: str | Path, *, additional_aliases: dict[Path, Path] | None = None
+) -> Path:
     """Return the current path for an absolute or project-relative name.
 
     Keep saved selection names and cache keys at the caller. Resolve here
     when accessing the filesystem. Paths outside this checkout are untouched.
+    Callers with their own catalogs can supply additional mappings.
     """
-    candidate = Path(os.path.abspath(PROJECT / path))
+    candidate = rebase_saved_path(Path(os.path.abspath(PROJECT / path)))
     aliases = _aliases()
+    if additional_aliases is not None:
+        aliases = additional_aliases | aliases
     visited: set[Path] = set()
     while candidate.is_relative_to(PROJECT):
         for ancestor in (candidate, *candidate.parents):
@@ -52,13 +129,13 @@ def resolve_project_path(path: str | Path) -> Path:
 
 def _storage_roots() -> tuple[Path, ...]:
     roots = []
-    mounted = os.path.ismount("/mnt/data")
+    data_disk = secondary_data_root()
     if configured := os.environ.get("STREAMFLEX_STORAGE_ROOT"):
         storage = resolve_project_path(configured)
-        if mounted or not storage.is_relative_to(Path("/mnt/data")):
+        if DATA_DISK_MOUNT.is_mount() or not storage.is_relative_to(DATA_DISK_MOUNT):
             roots.append(storage)
-    if mounted:
-        roots.append(Path("/mnt/data/streamflex/output_data"))
+    if data_disk.is_dir():
+        roots.append(data_disk / "output_data")
     return tuple(dict.fromkeys(roots))
 
 
@@ -72,7 +149,7 @@ def _peak_stage_suffix(path: Path, output: Path) -> Path | None:
 
 def data_path_candidates(path: str | Path) -> tuple[Path, ...]:
     """Canonical location and storage roots for a logical output-data path."""
-    logical = Path(os.path.abspath(PROJECT / path))
+    logical = rebase_saved_path(Path(os.path.abspath(PROJECT / path)))
     canonical = resolve_project_path(logical)
     output = PROJECT / "output_data"
     storage_roots = _storage_roots()

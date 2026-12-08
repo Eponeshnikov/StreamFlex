@@ -46,7 +46,7 @@ uv run --no-sync python streamflex_server.py
 
 `app.py` is the Streamlit entry point. It builds the top navigation by scanning
 `pages/` and bucketing files into categories defined in
-`configs/page_categories.yaml`. **Conventions enforced here:**
+`pages/navigation.yaml` when Pages is installed.
 - `pages/*_worker.py` and any file in the YAML `exclude:` list are **import-only
   modules, not nav pages** — they live under `pages/` only so multiprocessing can
   pickle them by qualified name. Do not expect them to render.
@@ -412,7 +412,7 @@ See [per-plugin data contracts](PLUGIN_PIPELINE.md) and the [Pages architecture]
   subfolders are created at runtime. [Storage lifecycle](DATA_LAYOUT.md).
 - `datasets/indoor/room_1405/` — indoor VNA measurements.
   `datasets/outdoor/` — outdoor channel datasets.
-- `configs/` — `page_categories.yaml` (nav), `plotly/` & `plots/` (chart themes
+- `pages/local/configs/` — `plotly/` & `plots/` (chart themes
   for the visualization pages), `sweep/` (CIR-Generator parameter-sweep
   presets), `material_scattering.json` (the CIR-Generator's diffuse-scattering
   tables), `parked_cars.json` (its kerbside-parking layouts,

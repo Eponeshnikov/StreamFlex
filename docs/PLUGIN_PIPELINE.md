@@ -110,7 +110,7 @@ The [core architecture](ARCHITECTURE.md) describes plugin loading, state and the
   **Diffuse scattering is a material property, not a solver flag** — every
   material Sionna ships carries `scattering_coefficient=0`, so *Comp
   Diffuse* on its own returns no diffuse paths. The tables live in
-  `configs/material_scattering.json` (`STREAMFLEX_MATERIAL_SCATTERING_PRESETS`
+  `pages/local/configs/material_scattering.json` (`STREAMFLEX_MATERIAL_SCATTERING_PRESETS`
   moves the file) and the widget is a **multiselect of preset names**: one
   name per combo in list mode, several merged left to right in single mode,
   so a `"*"` preset can be laid down first and individual materials
@@ -253,7 +253,7 @@ The [core architecture](ARCHITECTURE.md) describes plugin loading, state and the
     of those 1957 ways and its subtypes park nothing like each other, so
     a courtyard aisle, a `driveway` and a `parking_aisle` are no longer
     one class. Tables are **preset names** from
-    `configs/parked_cars.json`, merged left to right with a `"*"`
+    `pages/local/configs/parked_cars.json`, merged left to right with a `"*"`
     wildcard, exactly like the material-scattering presets and for the
     same reason: a text box holding a dict literal is the bug that killed
     every ray-tracing run once already. The first preset has to be the

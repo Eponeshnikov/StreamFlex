@@ -10,6 +10,7 @@ refusing everything else.
 """
 
 import importlib.util
+import json
 import os
 
 import pytest
@@ -91,6 +92,53 @@ def test_worker_reads_the_root_the_parent_exported(monkeypatch):
         utils.STORAGE_ROOT_ENV, "/mnt/data/streamflex/output_data"
     )
     assert utils.resolve_storage_root() == "/mnt/data/streamflex/output_data"
+
+
+def test_application_paths_ignore_research_catalog(tmp_path, monkeypatch):
+    configs = tmp_path / "pages/local/configs"
+    configs.mkdir(parents=True)
+    (configs / "path_aliases.json").write_text(
+        '{"output_data/dataset": "output_data/peak_datasets"}', encoding="utf-8"
+    )
+    research = tmp_path / "research" / "tools"
+    research.mkdir(parents=True)
+    (research / "artifact_layout.json").write_text("{", encoding="utf-8")
+    monkeypatch.setattr(project_paths, "PROJECT", tmp_path)
+    monkeypatch.setattr(project_paths, "APP_CONFIG_DIR", configs)
+    resolved = project_paths.resolve_project_path("output_data/dataset/example")
+    assert resolved == tmp_path / "output_data/peak_datasets/example"
+
+
+def test_restored_paths_can_use_a_new_checkout_and_one_disk(tmp_path, monkeypatch):
+    from utils.scene_mesh import _restored_scene_xml
+    from widget_manager import _restored_widget_paths
+
+    local = tmp_path / "pages/local"
+    configs = local / "configs"
+    origins = configs / "restored_roots"
+    origins.mkdir(parents=True)
+    (origins / "backup.json").write_text(json.dumps({
+        "project": "/previous/StreamFlex", "data_disk": "/mnt/data/streamflex",
+    }), encoding="utf-8")
+    monkeypatch.setattr(project_paths, "PROJECT", tmp_path)
+    monkeypatch.setattr(project_paths, "APP_CONFIG_DIR", configs)
+    monkeypatch.setattr(project_paths, "APP_LOCAL_DIR", local)
+    monkeypatch.setattr(os.path, "ismount", lambda _path: False)
+
+    portable = "/previous/StreamFlex/sionna-scenes/house/mesh.ply"
+    detached = "/mnt/data/streamflex/output_data/models/model.ubj"
+    source = tmp_path / "scene.xml"
+    raw_xml = f'<scene><string name="filename" value="{portable}"/></scene>'
+    source.write_text(raw_xml, encoding="utf-8")
+    rendered = _restored_scene_xml(source)
+    assert rendered and str(tmp_path / "sionna-scenes/house/mesh.ply") in rendered
+    assert source.read_text(encoding="utf-8") == raw_xml
+    assert _restored_widget_paths({"files": [portable, detached]}) == {
+        "files": [
+            str(tmp_path / "sionna-scenes/house/mesh.ply"),
+            str(local / "data_disk/output_data/models/model.ubj"),
+        ],
+    }
 
 
 @pytest.mark.parametrize(

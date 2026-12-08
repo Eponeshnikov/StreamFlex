@@ -3,9 +3,11 @@
 import hashlib
 import os
 import threading
+import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import cast
 
 import numpy as np
@@ -127,7 +129,27 @@ def display_scene(scene_name):
         return None
 
 
-def load_scene_file(scene_path: str, merge_shapes: bool = True):
+def _restored_scene_xml(path: Path) -> str | None:
+    scene = ET.parse(path).getroot()
+    changed = False
+    for field in scene.iter():
+        key = "value" if field.get("name") == "filename" else "filename"
+        if not (name := field.get(key)) or not Path(name).is_absolute():
+            continue
+        restored = resolve_project_path(name)
+        if restored != Path(name):
+            field.set(key, str(restored))
+            changed = True
+    return ET.tostring(scene, encoding="unicode") if changed else None
+
+
+def load_scene_file(
+    scene_path: str,
+    merge_shapes: bool = True,
+    *,
+    remove_duplicate_vertices: bool = False,
+    merge_shapes_exclude_regex: str | None = None,
+):
     """``sionna.rt.load_scene`` that resolves a scene's relative mesh paths
     on any thread.
 
@@ -140,7 +162,7 @@ def load_scene_file(scene_path: str, merge_shapes: bool = True):
     of them never share one resolver half-way through.
     """
     import mitsuba as mi
-    from sionna.rt import load_scene
+    from sionna.rt import load_scene, load_scene_from_string
 
     # Mitsuba's dynamic bindings expose these call signatures at runtime.
     file_resolver = cast(Callable[[], mi.FileResolver], mi.file_resolver)
@@ -158,7 +180,14 @@ def load_scene_file(scene_path: str, merge_shapes: bool = True):
             resolver.append(str(entry))
         set_file_resolver(resolver)
         try:
-            return load_scene(scene_path, merge_shapes=merge_shapes)
+            restored = _restored_scene_xml(Path(scene_path))
+            loader = load_scene_from_string if restored is not None else load_scene
+            return loader(
+                restored if restored is not None else scene_path,
+                merge_shapes=merge_shapes,
+                merge_shapes_exclude_regex=merge_shapes_exclude_regex,
+                remove_duplicate_vertices=remove_duplicate_vertices,
+            )
         finally:
             set_file_resolver(old)
 

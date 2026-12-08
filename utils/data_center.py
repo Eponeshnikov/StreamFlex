@@ -23,7 +23,12 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from project_paths import PEAK_DATASETS_DIR, PEAK_WINDOWS_DIR, PROJECT
+from project_paths import (
+    PEAK_DATASETS_DIR,
+    PEAK_WINDOWS_DIR,
+    PROJECT,
+    config_path,
+)
 from utils.storage import (
     CIR_TRAJECTORY_DIR,
     STORAGE_ROOTS,
@@ -121,7 +126,6 @@ class StorageUnit:
 
 MARK_VALUES = ("actual", "stale", "unknown")
 MARKS_ENV = "STREAMFLEX_DATA_CENTER_MARKS"
-MARKS_FILE = Path("configs/data_center_marks.json")
 
 
 def marks_path() -> Path:
@@ -133,7 +137,7 @@ def marks_path() -> Path:
     override = os.environ.get(MARKS_ENV)
     if override:
         return Path(override)
-    return PROJECT / MARKS_FILE
+    return config_path("data_center_marks.json")
 
 
 def load_marks() -> dict[str, str]:

@@ -3,15 +3,15 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-GITLAB = "https://gitlab.epohub.netcraze.pro/StreamFlex"
 PAGES_BRANCH = "research/rtw8-fourway-20261117"
-PAGES_CONFIG = ROOT / "configs/local_pages.toml"
+PAGES_CONFIG = ROOT / "pages/local/configs/local_pages.toml"
 
 PLUGINS = {
     "CIR-Generator": "cir-generator",
@@ -92,6 +92,7 @@ def configure_pages(names: list[str]) -> None:
             raise ValueError(f"Unknown page: {name}")
         if file not in files:
             files.append(file)
+    PAGES_CONFIG.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         prefix=".pages-", dir=PAGES_CONFIG.parent, mode="w", delete=False
     ) as handle:
@@ -108,7 +109,10 @@ def main() -> None:
     pages.add_argument("--page", action="append", default=[], help="enable a named page")
     parser.add_argument("--research", action="store_true", help="clone Research")
     parser.add_argument("--list", action="store_true", help="list available components")
-    parser.add_argument("--gitlab-root", default=GITLAB, help="GitLab group URL or mirror")
+    parser.add_argument(
+        "--gitlab-root", default=os.environ.get("STREAMFLEX_GITLAB_ROOT"),
+        help="GitLab group URL or mirror for the private repositories",
+    )
     parser.add_argument("--skip-sync", action="store_true", help="clone sources only")
     args = parser.parse_args()
 
@@ -119,7 +123,9 @@ def main() -> None:
 
     selected = set(PLUGINS) if "all" in args.plugin else set(args.plugin)
     groups = {PLUGINS[name] for name in selected}
-    gitlab = args.gitlab_root.rstrip("/")
+    if (args.pages or args.page or selected or args.research) and not args.gitlab_root:
+        parser.error("Set --gitlab-root or STREAMFLEX_GITLAB_ROOT for private repositories")
+    gitlab = (args.gitlab_root or "").rstrip("/")
     if not args.skip_sync and shutil.which("uv") is None:
         parser.error("Install uv or pass --skip-sync to clone sources only.")
     try:

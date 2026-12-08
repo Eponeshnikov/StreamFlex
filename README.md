@@ -85,18 +85,18 @@ A flexible application framework with plugin support, state snapshots, and dynam
 
 Install Git, Python 3.10 or newer for the bootstrap script, and [uv](https://docs.astral.sh/uv/getting-started/installation/). The application environment uses the Python version in `.python-version`. GitLab access is required for private repositories.
 
-From a new machine, clone the core and install the selected components in one command.
+From a new core checkout, install the components from your private GitLab group.
 
 ```bash
-git clone https://gitlab.epohub.netcraze.pro/StreamFlex/StreamFlex.git && python3 StreamFlex/scripts/bootstrap.py --plugin CIR-Generator --plugin ResultsSaverPlugin --page private_peaks_processing
+python3 scripts/bootstrap.py --gitlab-root "$STREAMFLEX_GITLAB_ROOT" --pages --plugin all
 ```
 
-- Omit the flags for the core and its two bundled plotting pages. Repeat `--plugin NAME` to select plugins, or use `--plugin all`.
+- Omit the flags to install the core alone. Repeat `--plugin NAME` to select plugins, or use `--plugin all`.
 - Use `--pages` for every private page or repeat `--page NAME` to select entries in the navigation. The Pages checkout includes its shared modules. CIR-Generator and OptiReceiver also need that checkout.
 - Add `--research` to clone the separate Research repository. `--skip-sync` fetches source only. `--list` lists plugin names.
 - The script keeps existing checkouts and installs from the root lockfile. Pages and OptiReceiver use `research/rtw8-fourway-20261117`; the other components use `master`. Set `--gitlab-root` to use an alternate mirror.
 
-Existing measurements, scenes, models, results and tracing caches can be copied separately. See the [data layout](docs/DATA_LAYOUT.md).
+With Pages installed, open **Storage → Backup & Restore** and restore the archive from its local server path. [Backup and restore guide](pages/backup/README.md).
 
 ### Static checks
 
@@ -117,7 +117,7 @@ Pass `--app` to check the application and its Pages and plugins.
 Run from the project root.
 
 ```bash
-uv run --no-sync python streamflex_server.py
+uv run --no-sync python streamflex_server.py --server.enableStaticServing=true
 ```
 
 [Core documentation](docs/README.md) · [Pages documentation](pages/docs/README.md) · [Research](research/README.md)

@@ -344,27 +344,36 @@ class StateManager:
     def autosave(
         self, data_mgr, widget_mgr, selected_plugins, *, include_data
     ):
-        """Write the autosave files. Returns the seconds the write took.
+        """Return elapsed seconds when saved, or None for a new empty session.
 
         `include_data=False` writes only the widgets file. Callers decide when
         the expensive one is due; `autosave_data_due` holds that policy.
         """
         started = time.perf_counter()
+        widgets = widget_mgr.export_state()
+        data = data_mgr.export_state() if include_data else None
+        widgets_path = self._snapshot_path(AUTOSAVE_WIDGETS_NAME)
+        path = self._snapshot_path(AUTOSAVE_NAME)
+        if (
+            not selected_plugins and not any(widgets.values()) and not data
+            and not os.path.exists(widgets_path) and not os.path.exists(path)
+        ):
+            return None
+
         creation_time = datetime.now().astimezone()
         payload = {
             "metadata": _snapshot_metadata(creation_time, selected_plugins, False),
-            "widgets": widget_mgr.export_state(),
+            "widgets": widgets,
         }
 
-        self._write_pickle(self._snapshot_path(AUTOSAVE_WIDGETS_NAME), payload)
+        self._write_pickle(widgets_path, payload)
 
         if include_data:
             payload = dict(
                 payload,
                 metadata=_snapshot_metadata(creation_time, selected_plugins, True),
-                data=data_mgr.export_state(),
+                data=data,
             )
-            path = self._snapshot_path(AUTOSAVE_NAME)
             try:
                 self._write_pickle(path, payload)
             except SnapshotTooLargeError as error:
