@@ -2,6 +2,7 @@
 
 import os
 from collections import OrderedDict
+from pathlib import Path
 
 import streamlit as st
 
@@ -18,6 +19,7 @@ CACHE_FOLDER = ".cache"
 # reads back the same way wherever it landed.
 
 PROJECT_STORAGE_ROOT = "output_data"
+CIR_TRAJECTORY_DIR = Path("cir/trajectory")
 DATA_DISK_MOUNT = "/mnt/data"
 DATA_DISK_STORAGE_ROOT = os.path.join(
     DATA_DISK_MOUNT, "streamflex", "output_data"

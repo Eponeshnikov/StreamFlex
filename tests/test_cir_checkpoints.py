@@ -7,12 +7,15 @@ writes every block it finishes into the entry's ``.parts`` directory and
 reads it back on the next run of the same configuration.
 """
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from pages import rt_solver_worker as worker
+from plugin import load_sibling
 
 
 class _Channel:
@@ -113,3 +116,76 @@ def test_the_parts_directory_is_named_after_the_cache_entry():
         worker.checkpoint_dir_for("/c/generate_cir_wrapper^ab12.pickle")
         == "/c/generate_cir_wrapper^ab12.parts"
     )
+
+
+@pytest.fixture
+def payload(monkeypatch, tmp_path):
+    plugin = Path(__file__).resolve().parents[1] / "plugins/CIR-Generator/plugin.py"
+    module = load_sibling(str(plugin), "payload.py")
+    monkeypatch.setattr(module, "PROJECT", tmp_path)
+    return module
+
+
+def test_trajectory_checkpoint_reuses_other_roots_per_block(payload, monkeypatch, tmp_path):
+    selected = tmp_path / "output_data/cir/trajectory/run"
+    alternate = tmp_path / "disk/output_data/cir/trajectory/run"
+
+    def candidates(path):
+        assert path == Path("output_data/cir/trajectory/run")
+        return selected, alternate
+
+    monkeypatch.setattr(payload, "data_path_candidates", candidates)
+    stores = payload.trajectory_checkpoint_stores("output_data", "run")
+    assert stores == (selected, alternate)
+    assert payload.trajectory_checkpoint_stores("disk/output_data", "run") == (
+        alternate, selected,
+    )
+
+    relative = Path("000-00000/result.checkpoint")
+    alternate_file = alternate / relative
+    arrays = alternate_file.parent / "arrays"
+    arrays.mkdir(parents=True)
+    np.save(arrays / "cir.npy", np.arange(4))
+    data = np.load(arrays / "cir.npy", mmap_mode="c", allow_pickle=False)
+    payload.write_cir_block(alternate_file, {"cir": data})
+
+    restored = payload.read_cir_block(*(store / relative for store in stores))
+    assert isinstance(restored["cir"], np.memmap)
+    assert restored["cir"].tolist() == [0, 1, 2, 3]
+    assert not selected.exists()
+
+    payload.write_cir_block(selected / relative, {"source": "selected"})
+    assert payload.read_cir_block(*(store / relative for store in stores)) == {
+        "source": "selected",
+    }
+    assert alternate_file.is_file()
+
+
+def test_trajectory_manifest_uses_portable_scene_path(payload, tmp_path):
+    store = tmp_path / "output_data/cir/trajectory/run"
+    store.mkdir(parents=True)
+    scene = "sionna-scenes/standalone/kazan/scene.xml"
+    config = {
+        "model_key": "Sionna Ray Tracing",
+        "inputs": {"scene_name": str(tmp_path / scene)},
+        "scenario_id": "v4",
+        "trajectory_block_points": 384,
+    }
+    payload.write_trajectory_manifest(store, [config])
+    path = store / "manifest.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "format_version": 1,
+        "generation_hash": "run",
+        "configurations": [
+            {
+                "model": "Sionna Ray Tracing",
+                "scene": scene,
+                "experiment_id": None,
+                "scenario_id": "v4",
+                "measurement_id": None,
+                "trajectory_block_points": 384,
+            },
+        ],
+    }
+    payload.write_trajectory_manifest(store, [])
+    assert json.loads(path.read_text(encoding="utf-8"))["configurations"]

@@ -202,6 +202,8 @@ test*
 # Local documentation drafts.
 /docs/drafts/
 /configs/local_pages.toml
+# Per-folder verdicts from the Data Center page: local state, not a setting.
+/configs/data_center_marks.json
 !/configs/material_scattering.json
 !/configs/parked_cars.json
 !/configs/path_aliases.json

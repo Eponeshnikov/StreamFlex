@@ -1979,7 +1979,7 @@ def test_generator_modes_are_reproducible(eve_mode):
 
 
 def test_results_rt_path_layout_and_side_mapping():
-    dataset = Path("output_data/dataset/results_rt_path_5.parquet")
+    dataset = Path("output_data/peak_datasets/results_rt_path_5.parquet")
     model = Path("output_data/models/rt_weight_2.ubj")
     if not dataset.exists() or not model.exists():
         pytest.skip("project integration dataset is not available")
@@ -2015,7 +2015,7 @@ def test_results_rt_path_layout_and_side_mapping():
 
 
 def test_lost_oracle_row_is_excluded_before_xgboost():
-    dataset = Path("output_data/dataset/results_rt_path_5.parquet")
+    dataset = Path("output_data/peak_datasets/results_rt_path_5.parquet")
     model = Path("output_data/models/rt_weight_2.ubj")
     if not dataset.exists() or not model.exists():
         pytest.skip("project integration dataset is not available")
@@ -2037,7 +2037,7 @@ def test_lost_oracle_row_is_excluded_before_xgboost():
 
 # --- Dataset listing, trajectory selection and data filters -----------------
 
-INTEGRATION_DATASET = Path("output_data/dataset/results_rt_path_5.parquet")
+INTEGRATION_DATASET = Path("output_data/peak_datasets/results_rt_path_5.parquet")
 INTEGRATION_MODEL = Path("output_data/models/rt_weight_2.ubj")
 
 

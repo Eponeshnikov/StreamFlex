@@ -8,6 +8,10 @@ from functools import lru_cache
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent
+PEAK_WINDOWS_DIR = "peak_windows"
+PEAK_DATASETS_DIR = "peak_datasets"
+PEAK_WINDOWS_PATH = Path("output_data") / PEAK_WINDOWS_DIR
+PEAK_DATASETS_PATH = Path("output_data") / PEAK_DATASETS_DIR
 
 
 @lru_cache(maxsize=1)
@@ -46,23 +50,41 @@ def resolve_project_path(path: str | Path) -> Path:
     return candidate
 
 
+def _storage_roots() -> tuple[Path, ...]:
+    roots = []
+    mounted = os.path.ismount("/mnt/data")
+    if configured := os.environ.get("STREAMFLEX_STORAGE_ROOT"):
+        storage = resolve_project_path(configured)
+        if mounted or not storage.is_relative_to(Path("/mnt/data")):
+            roots.append(storage)
+    if mounted:
+        roots.append(Path("/mnt/data/streamflex/output_data"))
+    return tuple(dict.fromkeys(roots))
+
+
+def _peak_stage_suffix(path: Path, output: Path) -> Path | None:
+    if path.is_relative_to(output / PEAK_WINDOWS_DIR) or path.is_relative_to(
+        output / PEAK_DATASETS_DIR
+    ):
+        return path.relative_to(output)
+    return None
+
+
 def data_path_candidates(path: str | Path) -> tuple[Path, ...]:
     """Canonical location and storage roots for a logical output-data path."""
     logical = Path(os.path.abspath(PROJECT / path))
     canonical = resolve_project_path(logical)
     output = PROJECT / "output_data"
+    storage_roots = _storage_roots()
     if not logical.is_relative_to(output):
+        for root in storage_roots:
+            if logical.is_relative_to(root):
+                relocated = resolve_project_path(output / logical.relative_to(root))
+                if suffix := _peak_stage_suffix(relocated, output):
+                    return (root / suffix,)
         return (canonical,)
-    relative = logical.relative_to(output)
-    candidates = [canonical]
-    mounted = os.path.ismount("/mnt/data")
-    if configured := os.environ.get("STREAMFLEX_STORAGE_ROOT"):
-        storage = resolve_project_path(configured)
-        if mounted or not storage.is_relative_to(Path("/mnt/data")):
-            candidates.append(storage / relative)
-    if mounted:
-        candidates.append(Path("/mnt/data/streamflex/output_data") / relative)
-    return tuple(dict.fromkeys(candidates))
+    relative = _peak_stage_suffix(canonical, output) or logical.relative_to(output)
+    return tuple(dict.fromkeys([canonical, *(root / relative for root in storage_roots)]))
 
 
 def resolve_data_path(path: str | Path) -> Path:

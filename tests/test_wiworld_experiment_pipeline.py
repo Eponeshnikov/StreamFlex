@@ -75,7 +75,7 @@ def test_wiworld_pipeline(tmp_path, monkeypatch):
             to_complex(original).reshape(taps.shape), taps,
         )
 
-    dataset = pl.read_parquet(tmp_path / "output_data/dataset/wiworld.parquet")
+    dataset = pl.read_parquet(tmp_path / "output_data/peak_datasets/wiworld.parquet")
     assert sorted(dataset["snapshot_id"].unique()) == [49, 149, 249]
     assert dataset["label"].unique().to_list() == [-1]
     assert dataset["matched_true_delay"].null_count() == dataset.height

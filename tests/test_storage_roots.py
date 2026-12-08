@@ -14,6 +14,7 @@ import os
 
 import pytest
 
+import project_paths
 import utils
 from utils import storage
 
@@ -93,6 +94,23 @@ def test_worker_reads_the_root_the_parent_exported(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    ("legacy", "canonical"),
+    [("processed", "peak_windows"), ("dataset", "peak_datasets")],
+)
+def test_peak_stage_paths_use_the_canonical_name_on_the_same_disk(
+    tmp_path, monkeypatch, legacy, canonical
+):
+    root = tmp_path / "output_data"
+    monkeypatch.setenv("STREAMFLEX_STORAGE_ROOT", str(root))
+    artifact = root / canonical / "legacy.parquet"
+    artifact.parent.mkdir(parents=True)
+    artifact.touch()
+    logical = project_paths.PROJECT / "output_data" / legacy / artifact.name
+    assert project_paths.resolve_data_path(logical) == artifact
+    assert project_paths.data_path_candidates(root / legacy / artifact.name) == (artifact,)
+
+
+@pytest.mark.parametrize(
     "path, expected_suffix",
     [
         (
@@ -100,7 +118,7 @@ def test_worker_reads_the_root_the_parent_exported(monkeypatch):
             "plugins/resultsaver/r.parquet",
         ),
         ("output_data", ""),
-        ("./output_data/dataset/d.parquet", "dataset/d.parquet"),
+        ("./output_data/peak_datasets/d.parquet", "peak_datasets/d.parquet"),
     ],
 )
 def test_rebase_moves_paths_under_a_known_root(path, expected_suffix):
@@ -113,6 +131,14 @@ def test_rebase_leaves_hand_typed_paths_alone():
     target = "/elsewhere/output_data"
     for path in ("/srv/exports/run.parquet", "relative/thing.parquet", ""):
         assert utils.rebase_storage_path(path, target) == path
+
+
+def test_old_wiworld_streaming_output_uses_the_resultsaver_directory():
+    stored = "output_data/processed/wiworld_tdd2047us_period6141us.parquet"
+    expected = "output_data/plugins/resultsaver/wiworld_tdd2047us_period6141us_processed.parquet"
+    assert rsp._materialized_output_path(stored, "output_data") == expected
+    custom = "/srv/processed/wiworld.parquet"
+    assert rsp._materialized_output_path(custom, "output_data") == custom
 
 
 def test_rebase_is_reversible_between_roots():

@@ -139,7 +139,7 @@
   "component_loss": 0.4561373400640594,
   "robust_loss": 0.5127798211074522,
   "fixed_window_loss": 0.472878838470172,
-  "evidence": "/home/fedora/work/PythonProjects/StreamFlex/output_data/notes/rt_1405_20261127/experiments/finalist_240_s0/precise_tables17_651ffb975321",
+  "evidence": "/home/alexander/work/PythonProjects/StreamFlex/output_data/experiments/rt_1405_20261127/experiments/finalist_240_s0/precise_tables17_651ffb975321",
   "numerically_stable": false,
   "seed_discrepancy": {
     "2-3GHz": [
@@ -180,8 +180,8 @@
   },
   "spatial_track_loss": 0.7762360425138983,
   "physical_reference_spatial_track_loss": 0.8057079056846747,
-  "repeat_evidence": "/home/fedora/work/PythonProjects/StreamFlex/output_data/notes/rt_1405_20261127/experiments/finalist_240_s104729/precise_tables17_d39b602b983d",
-  "decision_evidence": "/home/fedora/work/PythonProjects/StreamFlex/output_data/notes/rt_1405_20261127/finalist_comparisons/240/30438f545af0.json",
+  "repeat_evidence": "/home/alexander/work/PythonProjects/StreamFlex/output_data/experiments/rt_1405_20261127/experiments/finalist_240_s104729/precise_tables17_d39b602b983d",
+  "decision_evidence": "/home/alexander/work/PythonProjects/StreamFlex/output_data/experiments/rt_1405_20261127/finalist_comparisons/240/30438f545af0.json",
   "decision_key": "30438f545af0",
   "n_validation": 240,
   "physical_reference_name": "utd_seated",

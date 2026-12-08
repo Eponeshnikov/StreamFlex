@@ -15,6 +15,7 @@ of thousands of files) is acceptable, while a second pass per rerun is not.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -22,8 +23,13 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from project_paths import PROJECT
-from utils.storage import STORAGE_ROOTS, all_cache_dirs, all_tmp_dirs
+from project_paths import PEAK_DATASETS_DIR, PEAK_WINDOWS_DIR, PROJECT
+from utils.storage import (
+    CIR_TRAJECTORY_DIR,
+    STORAGE_ROOTS,
+    all_cache_dirs,
+    all_tmp_dirs,
+)
 
 # ---------------------------------------------------------------- unit model
 
@@ -52,8 +58,6 @@ _DELETE_ROOTS = (
     "sionna-scenes",
     "research",
     "static/scene3d",
-    "datasets/_cache",
-    "datasets/_logs",
 )
 
 #: Never removed even when a path somehow lands inside a delete root.
@@ -74,6 +78,15 @@ class UnitEntry:
     files: int
     is_dir: bool
     types: tuple[tuple[str, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class TypeInfo:
+    """One file type inside a unit: count and total bytes."""
+
+    extension: str
+    files: int
+    size: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +117,77 @@ class StorageUnit:
     @property
     def display(self) -> str:
         return self.rel
+
+
+MARK_VALUES = ("actual", "stale", "unknown")
+MARKS_ENV = "STREAMFLEX_DATA_CENTER_MARKS"
+MARKS_FILE = Path("configs/data_center_marks.json")
+
+
+def marks_path() -> Path:
+    """Where the user's folder verdicts live.
+
+    Project state, not application data: kept out of the scanned roots and
+    gitignored, but still a file so it survives restarts and rescans.
+    """
+    override = os.environ.get(MARKS_ENV)
+    if override:
+        return Path(override)
+    return PROJECT / MARKS_FILE
+
+
+def load_marks() -> dict[str, str]:
+    """Read ``path -> actual|stale``; unknown entries are not stored."""
+    try:
+        raw = json.loads(marks_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(path): value
+        for path, value in raw.items()
+        if value in MARK_VALUES and value != "unknown"
+    }
+
+
+def save_marks(marks: dict[str, str]) -> None:
+    """Atomically persist the verdicts, dropping unknown/empty entries."""
+    cleaned = {
+        path: value
+        for path, value in marks.items()
+        if value in MARK_VALUES and value != "unknown"
+    }
+    target = marks_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.tmp")
+    temporary.write_text(
+        json.dumps(cleaned, ensure_ascii=False, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    os.replace(temporary, target)
+
+
+def mark_key(unit: StorageUnit) -> str:
+    """Stable key for a unit: real paths for folders, parents for groups."""
+    if unit.kind == "category":
+        return str(Path(unit.path).parent / unit.name)
+    if unit.kind == "group":
+        return str(Path(unit.path).parent)
+    return unit.path
+
+
+def prune_marks(marks: dict[str, str], deleted: list[str]) -> dict[str, str]:
+    """Drop verdicts for paths that no longer exist after a deletion."""
+    prefixes = tuple(os.path.normpath(path) for path in deleted)
+    return {
+        path: value
+        for path, value in marks.items()
+        if not any(
+            path == prefix or path.startswith(prefix + os.sep)
+            for prefix in prefixes
+        )
+    }
 
 
 def human_bytes(size: float) -> str:
@@ -366,11 +450,29 @@ _PROCESSED = re.compile(
 
 
 def _resultsaver_units(root: Path) -> list[StorageUnit]:
-    """Raw / processed ResultsSaver artifacts and the two special trees."""
+    """Scan flat ResultsSaver runs and series stored in raw/materialized folders."""
     directory = root / "plugins" / "resultsaver"
-    if not directory.is_dir():
-        return []
+    units = _resultsaver_directory_units(directory)
+    for series in _dirs(directory):
+        if series.name.startswith(".") or series.suffix == ".parquet":
+            continue
+        for stage in _entries(series):
+            if stage.name in {"raw", "materialized"} and stage.is_dir():
+                units.extend(_resultsaver_directory_units(stage))
+            else:
+                units.append(
+                    _unit(
+                        stage,
+                        group="resultsaver_archive" if stage.is_dir() else "resultsaver_other",
+                        category="Results",
+                        role="archive" if stage.is_dir() else "primary",
+                        kind="dir" if stage.is_dir() else "file",
+                    )
+                )
+    return units
 
+
+def _resultsaver_directory_units(directory: Path) -> list[StorageUnit]:
     entries = {entry.name: entry for entry in _entries(directory)}
     processed_stems = {
         match.group("stem")
@@ -483,7 +585,7 @@ def _resultsaver_units(root: Path) -> list[StorageUnit]:
 def _dataset_units(root: Path) -> list[StorageUnit]:
     """Prepared datasets: main parquet plus source/manifest/chunk sidecars."""
     return _main_sidecar_units(
-        root / "dataset",
+        root / PEAK_DATASETS_DIR,
         group="dataset",
         category="Datasets",
         role="derived",
@@ -501,7 +603,7 @@ def _dataset_units(root: Path) -> list[StorageUnit]:
 def _processed_units(root: Path) -> list[StorageUnit]:
     """Peak-window parquet series with their configuration metadata."""
     return _main_sidecar_units(
-        root / "processed",
+        root / PEAK_WINDOWS_DIR,
         group="processed",
         category="Peak windows",
         role="derived",
@@ -840,8 +942,6 @@ def _misc_output_units(root: Path) -> list[StorageUnit]:
         "research_runs": ("Research copies", "archive"),
         "quarantine": ("Quarantine", "archive"),
         "keygen_v2": ("Key material", "derived"),
-        ".building_cache": ("Building cache", "cache"),
-        ".ooc_tmp": ("Training scratch", "temp"),
     }
     units = []
     for name, (category, role) in mapping.items():
@@ -908,7 +1008,11 @@ def _cache_units() -> list[StorageUnit]:
                     units.append(
                         _unit(
                             path,
-                            group="cache_dir",
+                            group={
+                                "okg2_scores": "cache_okg2",
+                                "cir_comparison": "cache_cir",
+                                "sweep_step_cache": "cache_sweep",
+                            }.get(name, "cache_dir"),
                             category="Cache",
                             role="cache",
                             kind="dir",
@@ -965,6 +1069,49 @@ def _cache_units() -> list[StorageUnit]:
 _SESSION_ENTRY = re.compile(r"streamflex-memmap-(?P<kind>live|work)-(?P<rest>.+)")
 
 
+def _cir_trajectory_units(directory: Path) -> list[StorageUnit]:
+    """A resumable generation and its backing arrays are a single run."""
+    if directory.is_symlink():
+        return []
+    units = []
+    for path in _entries(directory):
+        manifest_path = path / "manifest.json"
+        name = path.name
+        if not manifest_path.is_symlink():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                manifest = {}
+            if isinstance(manifest, dict):
+                label = manifest.get("name")
+                configurations = manifest.get("configurations")
+                if (
+                    not label
+                    and isinstance(configurations, list)
+                    and len(configurations) == 1
+                    and isinstance(configurations[0], dict)
+                ):
+                    configuration = configurations[0]
+                    scene = configuration.get("scene")
+                    label = configuration.get("scenario_id") or (
+                        Path(scene).stem if isinstance(scene, str) else configuration.get("model")
+                    )
+                if isinstance(label, str) and label.strip():
+                    name = f"{label} · {path.name[:8]}"
+        units.append(
+            _unit(
+                path,
+                name=name,
+                group="cir_trajectory",
+                category="CIR trajectories",
+                role="primary",
+                kind="dir" if path.is_dir() else "file",
+                note="Resumable CIR blocks and their backing arrays.",
+            )
+        )
+    return units
+
+
 def _tmp_units() -> list[StorageUnit]:
     """``.tmp`` spill directories, with liveness where the name carries a PID."""
     units: list[StorageUnit] = []
@@ -980,10 +1127,7 @@ def _tmp_units() -> list[StorageUnit]:
             role = "temp"
             protected = False
             group = "tmp_other"
-            if name.startswith("cir_trajectory"):
-                group = "tmp_trajectory"
-                note = "CIR trajectory bus spilled on disk; rebuilt by the chain."
-            elif name == "cir_bus":
+            if name == "cir_bus":
                 group = "tmp_bus"
                 note = "CIR arrays published to the session bus."
             elif name == "joblib":
@@ -1114,10 +1258,10 @@ def _log_units() -> list[StorageUnit]:
             group="logs",
             category="Logs",
             role="temp",
-            kind="file",
+            kind="dir" if entry.is_dir() else "file",
         )
         for entry in _entries(logs)
-        if entry.is_file()
+        if entry.is_file() or entry.name == "datasets"
     ]
 
 
@@ -1148,19 +1292,6 @@ def _input_units() -> list[StorageUnit]:
         return []
     units = []
     for category_dir in _dirs(root):
-        if category_dir.name in {"_cache", "_logs"}:
-            units.append(
-                _unit(
-                    category_dir,
-                    group="dataset_cache",
-                    category="Inputs",
-                    role="cache",
-                    kind="dir",
-                    note="Derived index cache over the measured datasets.",
-                    protected=False,
-                )
-            )
-            continue
         if category_dir.name.startswith("."):
             continue
         if category_dir.name in {"_certs"}:
@@ -1235,7 +1366,7 @@ def _research_units() -> list[StorageUnit]:
                             entry,
                             group="research_work" if store.name == "work" else "research_runs",
                             category="Research",
-                            role="archive",
+                            role="archive" if store.name in {"archive", "_archive"} else "primary",
                             kind="dir" if entry.is_dir() else "file",
                         )
                     )
@@ -1246,7 +1377,7 @@ def _research_units() -> list[StorageUnit]:
                         entry,
                         group="research_runs",
                         category="Research",
-                        role="archive",
+                        role="primary",
                         kind="file",
                     )
                 )
@@ -1260,7 +1391,7 @@ def _research_units() -> list[StorageUnit]:
                     entry,
                     group="research_other",
                     category="Research",
-                    role="archive",
+                    role="primary" if entry.name == "results" else "archive",
                     kind="dir" if entry.is_dir() else "file",
                 )
             )
@@ -1279,6 +1410,7 @@ def scan_storage() -> list[StorageUnit]:
     """
     units: list[StorageUnit] = []
     for root in _output_roots():
+        units.extend(_cir_trajectory_units(root / CIR_TRAJECTORY_DIR))
         units.extend(_resultsaver_units(root))
         units.extend(_plugin_units(root))
         units.extend(_dataset_units(root))
@@ -1311,13 +1443,7 @@ def scan_storage() -> list[StorageUnit]:
 
 
 def _dedupe_units(units: list[StorageUnit]) -> list[StorageUnit]:
-    """Drop a second view of the same path through a symlinked root.
-
-    ``output_data/first_component`` is a symlink to the data disk on this
-    box; scanning both storage roots would list that 46 GB bundle twice and
-    the symlinked copy is the one the deletion fence refuses.  Keep the
-    canonical path when both appear.
-    """
+    """Keep the physical path when an additional configured root reaches it."""
     seen: dict[str, StorageUnit] = {}
     for unit in units:
         try:
@@ -1342,6 +1468,113 @@ def _sort_units(units: list[StorageUnit]) -> list[StorageUnit]:
         )
     }
     return sorted(units, key=lambda unit: (order.get(unit.role, 9), -unit.size))
+
+
+def _iter_files(paths: tuple[str, ...]):
+    """Yield ``(path, bytes)`` for every regular file under the paths."""
+    for raw in paths:
+        base = Path(raw)
+        try:
+            if base.is_symlink():
+                continue
+            if base.is_file():
+                yield base, base.stat().st_size
+                continue
+            if not base.is_dir():
+                continue
+        except OSError:
+            continue
+        stack = [base]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(Path(entry.path))
+                            elif entry.is_file(follow_symlinks=False):
+                                yield Path(entry.path), entry.stat(
+                                    follow_symlinks=False
+                                ).st_size
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+
+def type_breakdown(paths: tuple[str, ...]) -> list[TypeInfo]:
+    """Bytes and file count per extension, largest first."""
+    counts: Counter[str] = Counter()
+    sizes: Counter[str] = Counter()
+    for path, size in _iter_files(paths):
+        extension = _type_key(path.name)
+        counts[extension] += 1
+        sizes[extension] += size
+    return [
+        TypeInfo(extension, counts[extension], sizes[extension])
+        for extension in sorted(
+            counts, key=lambda name: (-sizes[name], name)
+        )
+    ]
+
+
+def type_files(
+    paths: tuple[str, ...], extension: str, limit: int = 200
+) -> list[UnitEntry]:
+    """Largest individual files of one extension, for the drill-down."""
+    found: list[tuple[Path, int]] = [
+        (path, size)
+        for path, size in _iter_files(paths)
+        if _type_key(path.name) == extension
+    ]
+    found.sort(key=lambda item: -item[1])
+    return [
+        UnitEntry(
+            name=path.name,
+            path=str(path),
+            size=size,
+            files=1,
+            is_dir=False,
+            types=((extension, 1),),
+        )
+        for path, size in found[:limit]
+    ]
+
+
+def list_directory(path: str | Path) -> list[UnitEntry]:
+    """Immediate entries of one folder, folders first then names.
+
+    Folders keep their numeric/index names, so ``000-00069`` stays in the
+    order a file manager shows instead of being sorted by size.
+    """
+    base = Path(path)
+    if not base.is_dir() or base.is_symlink():
+        return []
+    entries: list[UnitEntry] = []
+    for entry in _entries(base):
+        size, files, _mtime, counts = _tree_profile(entry)
+        entries.append(
+            UnitEntry(
+                name=entry.name,
+                path=str(entry),
+                size=size,
+                files=files,
+                is_dir=entry.is_dir(),
+                types=_types_tuple(counts),
+            )
+        )
+    entries.sort(key=lambda item: (not item.is_dir, item.name.casefold()))
+    return entries
+
+
+def type_paths(paths: tuple[str, ...], extension: str) -> list[str]:
+    """Every file of one extension, for deleting just that type."""
+    return [
+        str(path)
+        for path, _size in _iter_files(paths)
+        if _type_key(path.name) == extension
+    ]
 
 
 def unit_contents(unit: StorageUnit, limit: int = 12) -> list[UnitEntry]:
@@ -1438,17 +1671,7 @@ def _delete_error(path: Path) -> str | None:
         if real.is_relative_to((PROJECT / denied).resolve()):
             return f"{path}: protected location"
     if real.is_relative_to((PROJECT / "datasets").resolve()):
-        relative = real.relative_to((PROJECT / "datasets").resolve())
-        # The index cache and its logs are derived and safe to rebuild; the
-        # measured files themselves are not.
-        if not relative.parts or relative.parts[0] not in {"_cache", "_logs"}:
-            return f"{path}: measured data is protected"
-    for derived_root in (
-        (PROJECT / "datasets" / "_cache").resolve(),
-        (PROJECT / "datasets" / "_logs").resolve(),
-    ):
-        if real == derived_root:
-            return None
+        return f"{path}: measured data is protected"
     inside = next(
         (root for root in delete_roots() if real.is_relative_to(root)),
         None,
