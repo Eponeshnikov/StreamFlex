@@ -1,5 +1,6 @@
 """Serve one Streamlit runtime on loopback and the selected LAN address."""
 
+import logging
 import re
 import socket
 from contextlib import ExitStack
@@ -73,6 +74,15 @@ def restrict_agent_api(app: ASGIApp, base_url: str) -> ASGIApp:
 
 def serve(lan_address: IPv4Address) -> None:
     from utils.workers import sweep_orphaned_process_dirs
+
+    # Watchdog logs each overflow both globally and for every recursive watch.
+    for name in ("watchdog.observers.inotify", "watchdog.observers.inotify_c"):
+        logging.getLogger(name).addFilter(
+            lambda record: not (
+                record.levelno == logging.WARNING
+                and record.getMessage().startswith("Inotify queue overflowed; ")
+            )
+        )
 
     sweep_orphaned_process_dirs(
         data_path_candidates("output_data/first_component"),
