@@ -30,6 +30,7 @@
 		"python.languageServer": "None",
 		"python.terminal.activateEnvironment": true,
 		"ty.interpreter": "${workspaceFolder:🚀 StreamFlex (core)}/.venv",
+		"ruff.path": ["${workspaceFolder:🚀 StreamFlex (core)}/.venv/bin/ruff"],
 		// Point the Ruff servers for all workspace roots at the same config.
 		"ruff.configuration": "${workspaceFolder:🚀 StreamFlex (core)}/pyproject.toml",
 		"files.exclude": {
