@@ -260,6 +260,8 @@ def test_created_snapshot_does_not_contain_stale_results():
     path=ROOT/params['snapshot']
     if not path.is_file():
         path=resolve_project_path(path)
+    if not path.is_file():
+        pytest.skip('Local historical snapshot is archived')
     snapshot=pickle.loads(path.read_bytes())
     assert set(snapshot['data'])=={'gold_codes','iq_generator'}
     states=snapshot['widgets']
