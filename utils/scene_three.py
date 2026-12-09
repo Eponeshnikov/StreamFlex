@@ -20,18 +20,16 @@ three.js itself is vendored in ``static/three/`` (no CDN).
 from __future__ import annotations
 
 import base64
-import contextlib
 import contextvars
 import gzip
 import hashlib
 import html
+import io
 import json
 import os
 import re
-import shutil
-import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal
 
 import numpy as np
@@ -165,45 +163,32 @@ def _fingerprint(*arrays) -> str:
     return h.hexdigest()[:24]
 
 
-#: Where the binaries go: static serving's folder, or a private one while a
-#: download is being packed (`standalone_html`) -- a file of a long crowd
-#: walk would otherwise push ``static/`` past Streamlit's 1 GB limit.
-_BLOB_DIR: contextvars.ContextVar[str | None] = contextvars.ContextVar("sf3d_blob_dir", default=None)
+# Offline exports pack blobs directly into HTML. Large exports must not add
+# raw files to the cache used by Streamlit's static server.
+_BLOB_WRITER: contextvars.ContextVar[Callable[[str, list[np.ndarray]], None] | None] = (
+    contextvars.ContextVar("sf3d_blob_writer", default=None)
+)
 
 
 def _blob_path(url: str) -> str:
-    return os.path.join(_BLOB_DIR.get() or SCENE3D_DIR, url.removeprefix("scene3d/"))
-
-
-@contextlib.contextmanager
-def _private_blobs():
-    """Binaries written inside go to a temporary folder, removed after."""
-    from utils.storage import resolve_scratch_root, tmp_dir_for
-
-    root = tmp_dir_for(resolve_scratch_root())
-    os.makedirs(root, exist_ok=True)
-    folder = tempfile.mkdtemp(prefix="scene3d_", dir=root)
-    token = _BLOB_DIR.set(folder)
-    try:
-        yield folder
-    finally:
-        _BLOB_DIR.reset(token)
-        shutil.rmtree(folder, ignore_errors=True)
+    return os.path.join(SCENE3D_DIR, url.removeprefix("scene3d/"))
 
 
 def _write_blob(name: str, parts: list[np.ndarray]) -> None:
-    folder = _BLOB_DIR.get() or SCENE3D_DIR
-    path = os.path.join(folder, name)
+    writer = _BLOB_WRITER.get()
+    if writer is not None:
+        writer(name, parts)
+        return
+    path = os.path.join(SCENE3D_DIR, name)
     if os.path.exists(path):
         os.utime(path)  # recently used: pruned last
         return
-    os.makedirs(folder, exist_ok=True)
+    os.makedirs(SCENE3D_DIR, exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "wb") as fh:
         fh.writelines(np.ascontiguousarray(p).tobytes() for p in parts)
     os.replace(tmp, path)
-    if folder == SCENE3D_DIR:
-        _prune()
+    _prune()
 
 
 def _write_rows(prefix: str, rows: np.ndarray, *identity, dtype: type[np.generic] = np.float32) -> list[str]:
@@ -1113,14 +1098,15 @@ _COMPONENT = component(
 )
 
 
-def three_chart(fig, *, key: str, height: int = 750, meshes=(), focus_on_items: bool = False) -> None:
-    """Draw a Plotly 3D figure with three.js (see the module docstring)."""
+def three_chart(fig, *, key: str, height: int = 750, meshes=(), focus_on_items: bool = False) -> dict[str, Any] | None:
+    """Draw a Plotly 3D figure and return the manifest for reuse on export."""
     problem = three_ready()
     if problem:
         st.warning(problem)
-        return
+        return None
     data = figure_manifest(fig, meshes=meshes, focus_on_items=focus_on_items)
     _COMPONENT(data=data, key=key, height=int(height))
+    return data
 
 
 # --------------------------------------------------------------------------
@@ -1178,7 +1164,15 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
-def standalone_html(fig, *, title: str = "Scene") -> bytes:
+def _pack_blob(chunks: Iterable[bytes | memoryview]) -> bytes:
+    packed = io.BytesIO()
+    with gzip.GzipFile(fileobj=packed, mode="wb", compresslevel=1, mtime=0) as zipper:
+        for chunk in chunks:
+            zipper.write(chunk)
+    return packed.getvalue()
+
+
+def standalone_html(fig, *, title: str = "Scene", prepared_manifest: dict[str, Any] | None = None) -> bytes:
     """The figure as one HTML file that plays in any browser, offline.
 
     The same viewer as ``three_chart``; three.js and every binary mesh and
@@ -1186,51 +1180,78 @@ def standalone_html(fig, *, title: str = "Scene") -> bytes:
     ``DecompressionStream``), so the file opens straight from disk -- no
     server, no CDN. A full LOD3 city makes a file of a few hundred MB.
     """
-    blobs, ids = [], {}
-    with _private_blobs():
-        data = figure_manifest(fig)
-        data["base"] = ""
-        for n, url in enumerate(_manifest_urls(data)):
-            with open(_blob_path(url), "rb") as fh:
-                packed = gzip.compress(fh.read(), compresslevel=6, mtime=0)
-            ids[url] = f"sf3d-blob-{n}"
-            blobs.append(f'<script type="application/octet-stream" id="sf3d-blob-{n}">{_b64(packed)}</script>')
-    libs = []
+    page = io.BytesIO()
+    ids: dict[str, str] = {}
+
+    def write_text(*lines: str) -> None:
+        page.write("\n".join((*lines, "")).encode("utf-8"))
+
+    def write_blob(url: str, chunks: Iterable[bytes | memoryview]) -> None:
+        if url in ids:
+            return
+        element_id = f"sf3d-blob-{len(ids)}"
+        ids[url] = element_id
+        page.write(f'<script type="application/octet-stream" id="{element_id}">'.encode("ascii"))
+        page.write(base64.b64encode(_pack_blob(chunks)))
+        page.write(b"</script>\n")
+
+    write_text(
+        "<!doctype html>",
+        '<html><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>{html.escape(title)}</title>",
+        f"<style>{_STANDALONE_CSS}{_CSS}</style>",
+        "</head><body>",
+        f'<div id="sf3d-host">{_HTML}</div>',
+    )
     for element_id, name in (
         ("sf3d-three-core", "three.core.js"),
         ("sf3d-three-module", "three.module.js"),
         ("sf3d-orbit", "OrbitControls.js"),
     ):
         with open(os.path.join(STATIC_DIR, "three", name), "rb") as fh:
-            libs.append(f'<script type="text/plain" id="{element_id}">{_b64(fh.read())}</script>')
+            write_text(f'<script type="text/plain" id="{element_id}">{_b64(fh.read())}</script>')
+
+    data = prepared_manifest
+    if data is not None:
+        start = page.tell()
+        try:
+            for url in _manifest_urls(data):
+                with open(_blob_path(url), "rb") as fh:
+                    write_blob(url, iter(lambda: fh.read(4 * 1024**2), b""))
+        except FileNotFoundError:
+            # A preview blob may have been pruned while the page was open.
+            page.seek(start)
+            page.truncate()
+            ids.clear()
+            data = None
+
+    if data is None:
+        def pack_array(name: str, parts: list[np.ndarray]) -> None:
+            chunks = (memoryview(np.ascontiguousarray(part).reshape(-1)).cast("B") for part in parts)
+            write_blob(f"scene3d/{name}", chunks)
+
+        token = _BLOB_WRITER.set(pack_array)
+        try:
+            data = figure_manifest(fig)
+        finally:
+            _BLOB_WRITER.reset(token)
+
     viewer = _JS.replace("export default function (component)", "const mount = function (component)", 1)
     # JSON inside <script>: only "</" could end the element early.
-    manifest = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
-    page = "\n".join(
-        [
-            "<!doctype html>",
-            '<html><head><meta charset="utf-8">',
-            '<meta name="viewport" content="width=device-width, initial-scale=1">',
-            f"<title>{html.escape(title)}</title>",
-            f"<style>{_STANDALONE_CSS}{_CSS}</style>",
-            "</head><body>",
-            f'<div id="sf3d-host">{_HTML}</div>',
-            *libs,
-            f'<script type="application/json" id="sf3d-blobs">{json.dumps(ids)}</script>',
-            *blobs,
-            f'<script type="application/json" id="sf3d-data">{manifest}</script>',
-            '<script type="module">',
-            _STANDALONE_LOADER,
-            viewer,
-            (
-                'mount({ data: JSON.parse(document.getElementById("sf3d-data").textContent),'
-                ' parentElement: document.getElementById("sf3d-host") });'
-            ),
-            "</script>",
-            "</body></html>",
-        ]
+    manifest = json.dumps({**data, "base": ""}, separators=(",", ":")).replace("</", "<\\/")
+    write_text(
+        f'<script type="application/json" id="sf3d-blobs">{json.dumps(ids)}</script>',
+        f'<script type="application/json" id="sf3d-data">{manifest}</script>',
+        '<script type="module">',
+        _STANDALONE_LOADER,
+        viewer,
+        'mount({ data: JSON.parse(document.getElementById("sf3d-data").textContent),'
+        ' parentElement: document.getElementById("sf3d-host") });',
+        "</script>",
+        "</body></html>",
     )
-    return page.encode("utf-8")
+    return page.getvalue()
 
 
 def plotly_html(fig, *, title: str = "Scene") -> bytes:
@@ -1245,7 +1266,10 @@ def plotly_html(fig, *, title: str = "Scene") -> bytes:
     return page.replace("<head>", f"<head><title>{html.escape(title)}</title>", 1).encode("utf-8")
 
 
-def scene_download(fig, *, renderer: str, key: str, name: str = "scene", container=None) -> None:
+def scene_download(
+    fig, *, renderer: str, key: str, name: str = "scene", container=None, label: str | None = None,
+    prepared_manifest: dict[str, Any] | None = None,
+) -> None:
     """A button saving the 3D view as an HTML file to open in a browser later.
 
     In the renderer it is drawn with: three.js (meshes and tracks packed in,
@@ -1256,13 +1280,15 @@ def scene_download(fig, *, renderer: str, key: str, name: str = "scene", contain
     three = renderer == "three.js"
     host = container if container is not None else st
     stem = re.sub(r"[^\w.-]+", "_", str(name)).strip("_") or "scene"
-    page = standalone_html if three else plotly_html
 
     def _data() -> bytes:
-        return page(fig() if callable(fig) else fig, title=name)
+        figure = fig() if callable(fig) else fig
+        if three:
+            return standalone_html(figure, title=name, prepared_manifest=prepared_manifest)
+        return plotly_html(figure, title=name)
 
     host.download_button(
-        f"⬇ Download 3D view ({'three.js' if three else 'Plotly'} HTML)",
+        label or f"⬇ Download 3D view ({'three.js' if three else 'Plotly'} HTML)",
         data=_data,
         file_name=f"{stem}_{'threejs' if three else 'plotly'}.html",
         mime="text/html",

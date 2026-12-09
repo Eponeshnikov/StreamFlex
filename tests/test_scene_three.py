@@ -156,7 +156,7 @@ def test_a_standalone_page_carries_three_js_and_every_binary(tmp_path, monkeypat
     fig = _figure()
     fig.frames = [go.Frame(name=str(f), traces=[3], data=[go.Scatter3d(x=[f], y=[0], z=[1])]) for f in range(3)]
     page = s3.standalone_html(fig, title="walk <1>").decode()
-    assert list(tmp_path.iterdir()) == []  # packed in a private folder, not in static/
+    assert list(tmp_path.iterdir()) == []  # offline packing writes no static blobs
     s3.figure_manifest(fig)  # the same binaries, now in static/ to compare with
     assert "<title>walk &lt;1&gt;</title>" in page
     assert "export default" not in page and "sf3dStandalone" in page
@@ -173,6 +173,26 @@ def test_a_standalone_page_carries_three_js_and_every_binary(tmp_path, monkeypat
     lib = re.search(r'id="sf3d-three-module">(.*?)</script>', page)
     assert lib is not None
     assert b"./three.core.js" in base64.b64decode(lib.group(1))
+
+
+def test_standalone_export_reuses_preview_blobs_and_recovers_if_pruned(tmp_path, monkeypatch):
+    monkeypatch.setattr(s3, "SCENE3D_DIR", str(tmp_path))
+    fig = _figure()
+    manifest = s3.figure_manifest(fig)
+    build_manifest = s3.figure_manifest
+    builds = []
+
+    def record_build(figure):
+        builds.append(figure)
+        return build_manifest(figure)
+
+    monkeypatch.setattr(s3, "figure_manifest", record_build)
+    rendered = s3.standalone_html(fig, prepared_manifest=manifest)
+    assert builds == [] and manifest["base"].endswith("/app/static/")
+
+    (tmp_path / os.path.basename(manifest["meshes"][-1]["url"])).unlink()
+    assert s3.standalone_html(fig, prepared_manifest=manifest) == rendered
+    assert builds == [fig]
 
 
 def test_a_plotly_page_keeps_the_animation():
