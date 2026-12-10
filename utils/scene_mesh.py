@@ -242,7 +242,7 @@ MAX_BACKDROP_VALUES = 20_000_000
 
 def scene_layer_of(name: str) -> str:
     """Coarse category of one scene shape."""
-    low = str(name).lower()
+    low = str(name).lower().removeprefix("mesh-")
     if low.startswith(("building_", "roof_")):
         return "buildings"
     # LOD3 facades: the glass (`windows`, `windows_lod3`) apart from the
@@ -252,7 +252,7 @@ def scene_layer_of(name: str) -> str:
         return "details"
     if low.startswith("window"):
         return "windows"
-    if low.startswith("tree"):
+    if low.startswith(("tree", "enhanced_crown_", "enhanced_trunks")):
         return "trees"
     if low.startswith(("road", "bridge")):
         return "roads"
@@ -434,7 +434,8 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
     walls: list = []  # (material key, full (v, f), shell (v, f), xy centre)
     details: list = []  # (material key, vertices, faces) of a visible detail layer
     lo, hi = np.full(2, np.inf), np.full(2, -np.inf)
-    layer_tris: dict[str, dict[str, int]] = {}  # material -> layer -> triangles
+    layer_tris: dict[str, dict[str, int]] = {}  # mesh group -> layer -> triangles
+    moving_materials: dict[str, str] = {}
     for name, obj in objects.items():
         layer = "lod3_walls" if name in detailed else scene_layer_of(name)
         if layer in hidden and layer != "lod3_walls":
@@ -450,6 +451,10 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
         lo = np.minimum(lo, vertices[:, :2].min(axis=0))
         hi = np.maximum(hi, vertices[:, :2].max(axis=0))
         key = _object_material(obj)
+        if name.removeprefix("mesh-").startswith("enhanced_crown_"):
+            # Keep each moving part separate even when its radio material is shared.
+            moving_materials[name] = key[0]
+            key = (name, key[1])
         counts = layer_tris.setdefault(key[0], {})
         counts[layer] = counts.get(layer, 0) + len(faces)
         if layer == "lod3_walls":
@@ -556,6 +561,7 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
         # renderer stack coplanar ground overlays (roads over water over
         # land cover over terrain).
         "material_layers": {m: max(c.items(), key=lambda kv: kv[1])[0] for m, c in layer_tris.items()},
+        "moving_materials": moving_materials,
     }
     return parts, info
 
@@ -686,6 +692,7 @@ def scene_mesh_traces(
         # Sent anyway it never appears: the chart serialises the figure to
         # one string and the browser's string limit ends it there.
         return [], {**info, "too_heavy": True}
+    moving_materials = info.get("moving_materials", {})
     traces = [
         go.Mesh3d(
             x=x,
@@ -696,12 +703,15 @@ def scene_mesh_traces(
             k=k,
             opacity=float(opacity),
             color=color,
-            name=mat_name,
+            name=moving_materials.get(mat_name, mat_name),
             showlegend=bool(material_legend),
             legendgroup="materials",
             legendgrouptitle_text="Materials",
             hoverinfo="name",
-            meta={"layer": (info.get("material_layers") or {}).get(mat_name, "")},
+            meta={
+                "layer": (info.get("material_layers") or {}).get(mat_name, ""),
+                **({"motion_id": mat_name} if mat_name in moving_materials else {}),
+            },
         )
         for mat_name, color, x, y, z, i, j, k in parts
     ]

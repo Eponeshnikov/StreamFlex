@@ -56,6 +56,35 @@ def test_a_mesh_too_big_for_static_serving_is_split(tmp_path, monkeypatch):
         assert os.path.getsize(tmp_path / os.path.basename(p["url"])) <= 200 or p["nt"] == 1
 
 
+def test_swaying_foliage_keeps_the_rt_clock_and_mesh_identity(tmp_path, monkeypatch):
+    from pages.position_selector.playback import (
+        build_playback,
+        playback_figure,
+    )
+    from pages.wiworld_scene.wind import crown_offset
+
+    monkeypatch.setattr(s3, "SCENE3D_DIR", str(tmp_path))
+    fig = _figure()
+    crowns = ("enhanced_crown_00", "enhanced_crown_07")
+    for trace, name in zip(fig.data[:2], crowns, strict=True):
+        trace.name = "foliage"
+        trace.meta = {"motion_id": name}
+    rx = [[0, 0, 2], [1, 0, 2], [2, 0, 2]]
+    track = {"segments": [{"dt": .1, "n_points": len(rx), "time_offset_s": 4.9}]}
+    playback = build_playback(rx, track, [], ground=np.zeros_like)
+    assert playback is not None
+    np.testing.assert_allclose(playback.times, [4.9, 5., 5.1])
+    assert all(playback.bob)
+    manifest = s3.figure_manifest(playback_figure(fig, playback, [], models=True))
+    assert [mesh["motion_id"] for mesh in manifest["meshes"]] == list(crowns)
+    shifts = manifest["animation"]["translations"]
+    assert shifts["names"] == list(crowns)
+    path = tmp_path / os.path.basename(shifts["urls"][0])
+    actual = np.fromfile(path, dtype=np.float32).reshape(3, 2, 3)
+    expected = np.stack([crown_offset(i, playback.times) for i in [0, 7]], axis=1)
+    np.testing.assert_allclose(actual, expected)
+
+
 def test_manifest_accepts_a_figure_from_a_solver_process(tmp_path, monkeypatch):
     monkeypatch.setattr(s3, "SCENE3D_DIR", str(tmp_path))
     fig = go.Figure([

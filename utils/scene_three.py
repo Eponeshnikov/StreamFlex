@@ -302,6 +302,8 @@ def _mesh_entries(trace) -> list[dict]:
                 "opacity": float(1.0 if trace.opacity is None else trace.opacity),
                 "name": str(trace.name or "mesh"),
                 "priority": _ground_priority(trace),
+                **({"motion_id": trace.meta["motion_id"]}
+                   if isinstance(trace.meta, dict) and trace.meta.get("motion_id") else {}),
             }
         )
     return out
@@ -423,6 +425,7 @@ def _body_tracks(fig, n_frames: int) -> list[dict[str, Any]]:
             {
                 "kind": "bodies",
                 "name": str(entry["name"]),
+                **({"vehicle_finish": True} if entry.get("vehicle_finish") else {}),
                 "color": list(_rgb(entry.get("color"))),
                 "opacity": float(entry.get("opacity", 1.0)),
                 "urls": urls,
@@ -501,13 +504,20 @@ def _animation(fig) -> tuple[dict[str, Any] | None, set[int]]:
     urls = _write_rows("anim", blob, np.asarray([t["offsets"] for t in tracks]))
     meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
     tracks += _body_tracks(fig, len(frames))
-    return {
+    animation = {
         "urls": urls,
         "points": len(blob),
         "labels": _frame_labels(fig),
         "frame_ms": float(meta.get("frame_ms", 100.0)),
         "tracks": tracks,
-    }, set(animated)
+    }
+    if offsets := getattr(fig, "_sf3d_translations", None):
+        names = list(offsets)
+        rows = np.stack([offsets[name] for name in names], axis=1)
+        if rows.shape != (len(frames), len(names), 3):
+            raise ValueError("A moving mesh needs one xyz offset per playback frame")
+        animation["translations"] = {"names": names, "urls": _write_rows("offsets", rows)}
+    return animation, set(animated)
 
 
 def figure_manifest(
@@ -823,9 +833,10 @@ async function updateMeshes(v, data) {
       polygonOffset: m.priority > 0, polygonOffsetFactor: -2 * m.priority, polygonOffsetUnits: -4 * m.priority,
     });
     const mesh = new THREE.Mesh(geoms[n], material);
-    mesh.userData = { name: m.name, opacity: m.opacity };
+    mesh.userData = { name: m.name, opacity: m.opacity, motionId: m.motion_id };
     v.groups.meshes.add(mesh);
   });
+  setMeshOffsets(v);
   applyMaterials(v);
   if (!v.fitted) fit(v);
   status.textContent = `${(tris / 1e6).toFixed(2)}M triangles · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
@@ -916,6 +927,36 @@ function bodyRows(base, t, frames) {
   });
 }
 
+function addVehicleFinish(THREE, material, geometry) {
+  // Paint onto the solver's existing hull. Local coordinates stay attached
+  // to the mesh as the instance moves, including across heading wraparound.
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  material.onBeforeCompile = shader => {
+    shader.uniforms.bodyMin = { value: box.min };
+    shader.uniforms.bodySize = { value: box.getSize(new THREE.Vector3()) };
+    shader.vertexShader = "uniform vec3 bodyMin, bodySize; varying vec3 bodyUV;\\n" + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\\nbodyUV = (position - bodyMin) / bodySize;");
+    shader.fragmentShader = "varying vec3 bodyUV;\\n" + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `
+      #include <color_fragment>
+      vec3 p = bodyUV;
+      bool side = p.y < .001 || p.y > .999;
+      bool roof = p.z > .998;
+      bool belt = p.z > .55 && p.z < .94;
+      bool sideWindow = side && p.x > .085 && p.x < .91 && abs(p.x-.49) > .016;
+      if (belt && !roof && (!side || sideWindow)) diffuseColor.rgb = vec3(.085,.15,.18);
+      if (side) {
+        float wheel = length(vec2(min(abs(p.x-.20),abs(p.x-.80))*4.4, (p.z-.17)*1.5));
+        if (wheel < .30) diffuseColor.rgb = wheel < .14 ? vec3(.30,.32,.32) : vec3(.033);
+      } else if ((p.x < .001 || p.x > .999) && p.z > .31 && p.z < .42 && abs(p.y-.5) > .30) {
+        diffuseColor.rgb = p.x < .5 ? vec3(.64,.035,.025) : vec3(.95,.86,.61);
+      }
+    `);
+  };
+}
+
 function setBodies(v, t, obj, f) {
   const { THREE } = v.lib;
   if (!_m.mat) {
@@ -962,11 +1003,23 @@ function setInstances(v, t, obj, f) {
   obj.instanceMatrix.needsUpdate = true;
 }
 
+function setMeshOffsets(v) {
+  const shifts = v.anim?.translations;
+  for (const mesh of v.groups.meshes.children) {
+    const id = mesh.userData.motionId;
+    if (!id) continue;
+    const index = shifts ? shifts.names.indexOf(id) : -1;
+    if (index < 0) mesh.position.set(0, 0, 0);
+    else mesh.position.fromArray(shifts.rows, 3 * (v.frame * shifts.names.length + index));
+  }
+}
+
 function setFrame(v, f) {
   const a = v.anim;
   if (!a) return;
   f = Math.max(0, Math.min(f, a.labels.length - 1));
   v.frame = f;
+  setMeshOffsets(v);
   v.ui.slider.value = String(f);
   v.ui.time.textContent = a.labels[f] || "";
   a.tracks.forEach((t, k) => {
@@ -999,13 +1052,18 @@ async function updateAnimation(v, data) {
   v.animKey = key;
   disposeGroup(v.groups.anim);
   v.anim = null;
+  setMeshOffsets(v);
   v.ui.box.style.display = a ? "" : "none";
   if (!a) return;
-  let arr, rowsets;
+  let arr, rowsets, translations;
   try {
     arr = await animBlob(data.base, a.urls, a.points * 3);
     rowsets = await Promise.all(a.tracks.map((t) => t.kind === "instances" ? animBlob(data.base, t.urls, t.count * 7)
       : t.kind === "bodies" ? bodyRows(data.base, t, a.labels.length) : null));
+    if (a.translations) {
+      const {names, urls} = a.translations;
+      translations = { names, rows: await animBlob(data.base, urls, a.labels.length * names.length * 3) };
+    }
   } catch (error) {
     if (key === v.animKey) v.animKey = "";
     throw error;
@@ -1021,8 +1079,10 @@ async function updateAnimation(v, data) {
       g.setAttribute("position", new THREE.Float32BufferAttribute(t.vertices, 3));
       g.setIndex(t.faces);
       g.computeVertexNormals();
-      const mesh = new THREE.InstancedMesh(g, new THREE.MeshPhongMaterial({
-        color: new THREE.Color(...t.color), flatShading: true, side: THREE.DoubleSide, shininess: 30 }), most);
+      const material = new THREE.MeshPhongMaterial({
+        color: new THREE.Color(...t.color), flatShading: true, side: THREE.DoubleSide, shininess: 30 });
+      if (t.vehicle_finish) addVehicleFinish(THREE, material, g);
+      const mesh = new THREE.InstancedMesh(g, material, most);
       mesh.count = 0;
       mesh.frustumCulled = false;
       mesh.userData = { name: t.name };
@@ -1047,7 +1107,7 @@ async function updateAnimation(v, data) {
     v.groups.anim.add(obj);
     return obj;
   });
-  v.anim = { ...a, arr, objs };
+  v.anim = { ...a, arr, objs, translations };
   v.ui.slider.max = String(a.labels.length - 1);
   setFrame(v, Math.min(v.frame, a.labels.length - 1));
   applyMaterials(v);

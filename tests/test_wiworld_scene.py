@@ -3,6 +3,7 @@
 import copy
 import json
 import pickle
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import pandas as pd
@@ -23,6 +24,37 @@ from pages.wiworld_scene.scenario import (
     positions_document,
     tdd_times,
 )
+from project_paths import PROJECT
+
+
+def test_published_enhanced_scene_keeps_facades_and_crown_groups():
+    from pages.wiworld_scene.enhanced import NAME, SOURCE
+    from pages.wiworld_scene.wind import crown_group
+
+    library = PROJECT / "sionna-scenes/measured/outdoor/wiworld"
+    target = library / NAME / f"{NAME}.xml"
+    if not target.is_file():
+        pytest.skip("Enhanced scene assets are not installed")
+    source = library / SOURCE / f"{SOURCE}.xml"
+
+    def meshes(path):
+        root = ET.parse(path).getroot()
+        ids = [node.get("id") for node in root if node.get("id")]
+        assert len(set(ids)) == len(ids), "Mitsuba IDs share a single namespace"
+        files = {}
+        for shape in root.findall("shape"):
+            filename = shape.find("string[@name='filename']")
+            assert filename is not None
+            files[shape.attrib["id"]] = (path.parent / filename.attrib["value"]).resolve()
+        return files
+
+    enhanced = meshes(target)
+    assert all(f.is_file() for f in enhanced.values())
+    frontages = ("building_", "roof_", "window", "facade")
+    assert {k: v for k, v in enhanced.items() if k.startswith(frontages)} == {
+        k: v for k, v in meshes(source).items() if k.startswith(frontages)
+    }
+    assert {g for k in enhanced if (g := crown_group(k)) is not None} == set(range(8))
 
 
 @pytest.fixture
@@ -275,3 +307,47 @@ def test_created_snapshot_does_not_contain_stale_results():
     assert states['Signal Channelizer']['noise_figure_1']==7.0
     assert 'noise_bw_1' not in states['Signal Channelizer']
     assert all(not s.get('generate_trigger') for s in states.values())
+
+
+def test_roof_carrier_envelope_matches_playback_and_rt(carrier):
+    from pages.osm_scene.cars.meshes import (
+        car_reference_mesh,
+        instance_car_meshes,
+    )
+    from pages.position_selector.playback import _plan_frames
+
+    doc = traffic_to_dict(carrier)
+    doc["vehicle"]["kind"] = ["roof_carrier"]
+    plan = traffic_from_dict(doc)
+    layout = plan.at(0)
+    layout.heading[:] = 0.0
+    template = car_reference_mesh()
+    verts, _ = instance_car_meshes(layout, np.zeros(1), template, exact=False)
+    preview = _plan_frames(doc, np.array([0.0]), lambda x, y: np.zeros_like(x), "car")
+    assert preview is not None
+    envelope = [3.8, 1.65, 1.7]
+    np.testing.assert_allclose(np.ptp(verts, axis=0), envelope, atol=1e-6)
+    np.testing.assert_allclose(np.ptp(template[0], axis=0) * preview.scale[0], envelope, atol=1e-6)
+
+
+def test_crown_pose_and_velocity_replay_after_scene_edits():
+    from sionna import rt
+
+    from pages.wiworld_scene.wind import CrownMotion, crown_offset
+
+    scene = rt.Scene()
+    mat = rt.ITURadioMaterial("wood", "wood", thickness=0.015)
+    crown = rt.SceneObject(fname=rt.scene.sphere, name="enhanced_crown_03", radio_material=mat)
+    scene.edit(add=crown)
+    wind = CrownMotion(scene)
+    origin = np.asarray(crown.position).ravel().copy()
+    a, b = 32.0, 32.0 + NATIVE_GAP_S
+    wind.place(b)
+    expected_b = np.asarray(crown.position).ravel().copy()
+    scene.edit(add=rt.SceneObject(fname=rt.scene.sphere, name="fixed", radio_material=mat))
+    for t in (a, 0.0, b):
+        wind.place(t)
+        np.testing.assert_allclose(np.asarray(crown.position).ravel() - origin, crown_offset(3, t), atol=2e-6)
+        velocity = (crown_offset(3, t + 1e-5) - crown_offset(3, t - 1e-5)) / 2e-5
+        np.testing.assert_allclose(np.asarray(crown.velocity).ravel(), velocity, atol=2e-6)
+    np.testing.assert_array_equal(np.asarray(crown.position).ravel(), expected_b)
