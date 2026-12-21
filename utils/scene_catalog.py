@@ -12,15 +12,21 @@ import json
 import os
 from pathlib import Path
 
-SCENES_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sionna-scenes")
-)
+from project_paths import SCENES_PATH, resolve_project_path
+
+SCENES_DIR = str(SCENES_PATH)
 CATALOG_FILE = os.path.join(SCENES_DIR, "catalog.json")
 
 #: Display order of the groups; anything unknown goes last.
-GROUP_ORDER = ("measured/indoor", "measured/outdoor", "standalone")
+GROUP_ORDER = (
+    "acquisitions",
+    "measured/indoor",
+    "measured/outdoor",
+    "standalone",
+)
 
 GROUP_LABELS = {
+    "acquisitions": "CIR Lab · RT",
     "measured/indoor": "Измерения · комната 1405",
     "measured/outdoor": "Измерения · улица",
     "standalone": "Самостоятельные сцены",
@@ -45,7 +51,9 @@ def _catalog() -> dict:
     by_path = {}
     for entry in payload.get("scenes") or []:
         if isinstance(entry, dict) and entry.get("path"):
-            by_path[str(entry["path"]).replace(os.sep, "/").lstrip("./")] = entry
+            by_path[str(entry["path"]).replace(os.sep, "/").lstrip("./")] = (
+                entry
+            )
     _CACHE = (stamp, by_path)
     return by_path
 
@@ -67,7 +75,11 @@ def entry_for(scene_name: str) -> dict | None:
     if key in catalog:
         return catalog[key]
     return next(
-        (entry for entry in catalog.values() if entry.get("asset_path") == key),
+        (
+            entry
+            for entry in catalog.values()
+            if key in (entry.get("asset_path"), entry.get("solver_path"))
+        ),
         None,
     )
 
@@ -80,6 +92,29 @@ def scene_selection_path(path: str) -> str:
     return path
 
 
+def scene_pair(path: str | Path) -> tuple[Path, Path]:
+    """Return solver and presentation XML for one scene, in that order.
+
+    The catalog can link arbitrary file names. Prepared acquisitions use
+    sibling solver.xml and scene.xml. Never guess a pair across directories.
+    """
+    file = resolve_project_path(path)
+    entry = entry_for(str(file)) or {}
+    if entry.get("solver_path"):
+        solver = SCENES_PATH / entry["solver_path"]
+        visual = SCENES_PATH / (entry.get("asset_path") or entry["path"])
+    elif file.name in {"solver.xml", "scene.xml"}:
+        solver, visual = (
+            file.with_name("solver.xml"),
+            file.with_name("scene.xml"),
+        )
+    else:
+        return file, file
+    if solver.is_file() and visual.is_file():
+        return solver, visual
+    return file, file
+
+
 def discover_scene_files(directory: str | Path) -> dict[str, str]:
     """List scene IDs and their actual XML files."""
     root = Path(directory)
@@ -90,13 +125,26 @@ def discover_scene_files(directory: str | Path) -> dict[str, str]:
     if os.path.abspath(root) == SCENES_DIR:
         for key, entry in _catalog().items():
             asset = entry.get("asset_path")
+            if entry.get("solver_path") and (root / (asset or key)).is_file():
+                catalogued_assets.add(entry["solver_path"])
+            if entry.get("archived"):
+                # XMLs can share meshes with active studies. Exclude both the
+                # alias and its target from discovery, keep explicit paths valid.
+                catalogued_assets.update((key, asset or key))
+                continue
             if asset and (root / asset).is_file():
                 scenes[key] = str(root / asset)
                 catalogued_assets.add(asset)
 
     def add(path: Path) -> None:
         key = path.relative_to(root).as_posix()
-        if key not in scenes and key not in catalogued_assets and path.is_file():
+        if path.name == "solver.xml" and path.with_name("scene.xml").is_file():
+            return
+        if (
+            key not in scenes
+            and key not in catalogued_assets
+            and path.is_file()
+        ):
             scenes[key] = str(path)
 
     for current, directories, files in os.walk(root):
@@ -104,6 +152,8 @@ def discover_scene_files(directory: str | Path) -> dict[str, str]:
         descendants = []
         for name in sorted(directories):
             if name.startswith(".") or name == "__pycache__":
+                continue
+            if folder == root and name in {"measurement_sources", "_archive"}:
                 continue
             child = folder / name
             if child.is_symlink():
@@ -120,6 +170,8 @@ def discover_scene_files(directory: str | Path) -> dict[str, str]:
 
 
 def group_of(scene_name: str) -> str:
+    if _key(scene_name).startswith("acquisitions/"):
+        return "acquisitions"
     entry = entry_for(scene_name)
     return str(entry.get("group") or "standalone") if entry else "standalone"
 
@@ -130,6 +182,8 @@ def group_label(group: str) -> str:
 
 def label_for(scene_name: str) -> str:
     """``group · display`` for a selector; the value itself is left alone."""
+    if _key(scene_name).startswith("acquisitions/"):
+        return f"CIR Lab · RT · {Path(scene_name).parent.name}"
     entry = entry_for(scene_name)
     if not entry:
         return str(scene_name)

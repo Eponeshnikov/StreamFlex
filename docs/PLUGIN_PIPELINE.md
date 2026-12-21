@@ -1096,6 +1096,33 @@ The [core architecture](ARCHITECTURE.md) describes plugin loading, state and the
   The **Preview table** toggle only builds the first `preview_rows` configs and
   is never required for saving.
 
+  Snapshot runs use `<series>.parquet` for the self-contained table and
+  `<series>_raw.parquet` for the reference-bearing copy. CIR Lab locates
+  point, side, axes and receiver slices via `variant.json` and Parquet blocks
+  under `output_data/plugins/resultsaver/.cir_index/`. It reads the complex
+  samples from `optimal_receiver.results.response.data.{re,im}` in the
+  corresponding Results Saver Parquet. A missing shard hides that variant.
+  Publications without a matched receiver remain self-contained.
+
+  For finite matched-filter signals the receiver records the clean reference
+  RMS, length and pre-AGC input level. CIR Lab uses those values and the
+  configured transmit power to undo the nominal processing gain for display.
+  Matching VNA comparisons also apply the calibrated peak of a unit path.
+  An already calibrated cyclic response needs no second correction.
+  The CIR export preserves the original complex samples and reports
+  `display_offset_db` separately. The displayed PDP area ratio integrates
+  linear power on each native grid over the shared part of the selected
+  delay range. This ratio requires compatible clocks and level references.
+
+  CIR Generator caches paired channel responses in `.cache/cir_generator/`.
+  The `output_data/rays/` store holds indexed `.sfr` blocks and `objects.json`.
+  Only the XYZ vertices are budgeted by path count or cumulative power.
+  The viewer can request a larger budget for a point or range. This preserves
+  every path coefficient, delay, interaction and receiver sample. Scenes live
+  under `sionna-scenes/acquisitions/`. Peak Processing writes `peak_windows/`
+  and Dataset Preparation writes `peak_datasets/` under the selected output
+  root. Follow `cir_capture_id` and `*.source.json` in **CIR Lab → Data map**.
+
 **Heavy-stage note:** SignalChannelizer and OptiReceiver can run their configs in
 parallel via joblib `loky` (an `n_jobs` widget, default 1). Per-config work is in
 module-level `_*_one_config` functions; processing blocks (`DelayAndSumBlock`,

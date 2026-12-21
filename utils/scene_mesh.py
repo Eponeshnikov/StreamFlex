@@ -17,6 +17,7 @@ import streamlit as st
 from project_paths import resolve_project_path
 from utils.palette import SIONNA_PATH_COLORS as SIONNA_PATH_COLORS  # noqa: PLC0414
 from utils.radiomap import get_object_color
+from utils.scene_materials import material_color, xml_palette
 
 
 def _weld_mesh(vertices, faces):
@@ -110,7 +111,11 @@ def scene_file_path(scene_name) -> str | None:
     import sionna.rt
 
     found = getattr(sionna.rt.scene, name, None)
-    return str(found) if isinstance(found, str) and os.path.isfile(found) else None
+    return (
+        str(found)
+        if isinstance(found, str) and os.path.isfile(found)
+        else None
+    )
 
 
 def display_scene(scene_name):
@@ -181,13 +186,18 @@ def load_scene_file(
         set_file_resolver(resolver)
         try:
             restored = _restored_scene_xml(Path(scene_path))
-            loader = load_scene_from_string if restored is not None else load_scene
-            return loader(
+            loader = (
+                load_scene_from_string if restored is not None else load_scene
+            )
+            scene = loader(
                 restored if restored is not None else scene_path,
                 merge_shapes=merge_shapes,
                 merge_shapes_exclude_regex=merge_shapes_exclude_regex,
                 remove_duplicate_vertices=remove_duplicate_vertices,
             )
+            if not merge_shapes:
+                vars(scene)["_preview_colors"] = xml_palette(scene_path)
+            return scene
         finally:
             set_file_resolver(old)
 
@@ -243,6 +253,10 @@ MAX_BACKDROP_VALUES = 20_000_000
 def scene_layer_of(name: str) -> str:
     """Coarse category of one scene shape."""
     low = str(name).lower().removeprefix("mesh-")
+    if low.startswith(
+        ("positioner_gantry", "positioner_carriage", "operator_")
+    ):
+        return "moving_hardware"
     if low.startswith(("building_", "roof_")):
         return "buildings"
     # LOD3 facades: the glass (`windows`, `windows_lod3`) apart from the
@@ -283,7 +297,8 @@ def scene_content_key(scene) -> str:
         except Exception:
             parts.append((name, -1))
     parts.sort()
-    return hashlib.sha256(repr(parts).encode("utf-8")).hexdigest()
+    palette = getattr(scene, "_preview_colors", None)
+    return hashlib.sha256(repr((parts, palette)).encode("utf-8")).hexdigest()
 
 
 def _face_count(obj) -> int:
@@ -296,7 +311,11 @@ def _face_count(obj) -> int:
 def _roof_of(name: str) -> str | None:
     """The roof shape the OSM builder writes for a building's walls."""
     low = str(name)
-    return "roof_" + low[len("building_"):] if low.startswith("building_") else None
+    return (
+        "roof_" + low[len("building_") :]
+        if low.startswith("building_")
+        else None
+    )
 
 
 def _is_lod3_wall(wall_faces: int, shell_faces: int) -> bool:
@@ -365,9 +384,14 @@ def scene_layer_counts(scene) -> dict:
 
 def _boundary_edges(faces):
     """Edges used by one triangle only, in the triangles' winding."""
-    directed = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    directed = np.concatenate(
+        [faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]
+    )
     _, first, count = np.unique(
-        np.sort(directed, axis=1), axis=0, return_index=True, return_counts=True
+        np.sort(directed, axis=1),
+        axis=0,
+        return_index=True,
+        return_counts=True,
     )
     return directed[first[count == 1]]
 
@@ -386,24 +410,37 @@ def roof_shell(roof_vertices, roof_faces, base_z: float):
     a, b = vertices[edges[:, 0]], vertices[edges[:, 1]]
     n = len(edges)
     floor = np.full((n, 1), float(base_z))
-    quad = np.concatenate([a, b, np.hstack([b[:, :2], floor]), np.hstack([a[:, :2], floor])])
+    quad = np.concatenate(
+        [a, b, np.hstack([b[:, :2], floor]), np.hstack([a[:, :2], floor])]
+    )
     idx = np.arange(n)
     faces = np.concatenate(
-        [np.stack([idx, idx + n, idx + 2 * n], 1), np.stack([idx, idx + 2 * n, idx + 3 * n], 1)]
+        [
+            np.stack([idx, idx + n, idx + 2 * n], 1),
+            np.stack([idx, idx + 2 * n, idx + 3 * n], 1),
+        ]
     )
     return quad, faces
 
 
-def _object_material(obj):
+def _object_material(obj, colors=None):
     """`(material name, colour)` of one scene object."""
     try:
         name = str(getattr(obj.radio_material, "name", "") or "material")
     except Exception:
         name = "material"
-    return name, get_object_color(obj)
+    # Native programmatic scenes can supply their own explicit display colour.
+    if colors is None:
+        return name, material_color(name) or get_object_color(obj)
+    return name, colors.get(name) or material_color(name) or "#a6aaac"
 
 
-def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None = DETAIL_BUDGET_TRIANGLES):
+def _build_scene_mesh_parts(
+    scene,
+    hidden_layers,
+    focus=None,
+    budget: int | None = DETAIL_BUDGET_TRIANGLES,
+):
     """Welded scene geometry, one entry per radio material.
 
     Returns ``([(material, colour, x, y, z, i, j, k)], info)``. Three
@@ -434,7 +471,9 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
     walls: list = []  # (material key, full (v, f), shell (v, f), xy centre)
     details: list = []  # (material key, vertices, faces) of a visible detail layer
     lo, hi = np.full(2, np.inf), np.full(2, -np.inf)
-    layer_tris: dict[str, dict[str, int]] = {}  # mesh group -> layer -> triangles
+    layer_tris: dict[
+        str, dict[str, int]
+    ] = {}  # mesh group -> layer -> triangles
     moving_materials: dict[str, str] = {}
     for name, obj in objects.items():
         layer = "lod3_walls" if name in detailed else scene_layer_of(name)
@@ -450,8 +489,10 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
             continue
         lo = np.minimum(lo, vertices[:, :2].min(axis=0))
         hi = np.maximum(hi, vertices[:, :2].max(axis=0))
-        key = _object_material(obj)
-        if name.removeprefix("mesh-").startswith("enhanced_crown_"):
+        key = _object_material(obj, getattr(scene, "_preview_colors", None))
+        if getattr(scene, "_split_objects", False) or name.removeprefix(
+            "mesh-"
+        ).startswith("enhanced_crown_"):
             # Keep each moving part separate even when its radio material is shared.
             moving_materials[name] = key[0]
             key = (name, key[1])
@@ -482,7 +523,9 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
     # triangles, which no browser takes (see MAX_BACKDROP_VALUES).
     if focus is None and np.all(np.isfinite(lo)):
         focus = (lo + hi) / 2
-    base = sum(len(f) for _k, _v, f in plain) + sum(len(shell[1]) for *_x, shell, _c in walls)
+    base = sum(len(f) for _k, _v, f in plain) + sum(
+        len(shell[1]) for *_x, shell, _c in walls
+    )
     dist, cost = [], []
     for _key, full, shell, centre in walls:
         if full is not None:
@@ -499,7 +542,9 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
         d = np.concatenate(dist)
         c = np.concatenate(cost)
         order = np.argsort(d, kind="stable")
-        fits = np.cumsum(c[order]) <= (np.inf if budget is None else max(budget - base, 0))
+        fits = np.cumsum(c[order]) <= (
+            np.inf if budget is None else max(budget - base, 0)
+        )
         if not fits.all():
             radius = float(d[order][fits][-1]) if fits.any() else 0.0
     groups: dict = {}
@@ -507,7 +552,9 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
         groups.setdefault(key, []).append((vertices, faces))
     shells = 0
     for key, full, shell, centre in walls:
-        near = full is not None and float(np.hypot(*(centre - focus))) <= radius
+        near = (
+            full is not None and float(np.hypot(*(centre - focus))) <= radius
+        )
         if not near:
             shells += 1
         groups.setdefault(key, []).append(full if near else shell)
@@ -555,12 +602,19 @@ def _build_scene_mesh_parts(scene, hidden_layers, focus=None, budget: int | None
         "lod3_shells": shells,
         # Set when a visible heavy layer was cut to fit the budget: drawn
         # within this many metres of ``detail_focus`` only.
-        "detail_radius_m": None if not np.isfinite(radius) else round(radius, 1),
-        "detail_focus": None if focus is None else [round(float(v), 1) for v in focus],
+        "detail_radius_m": None
+        if not np.isfinite(radius)
+        else round(radius, 1),
+        "detail_focus": None
+        if focus is None
+        else [round(float(v), 1) for v in focus],
         # The layer most of each material's triangles come from: lets a
         # renderer stack coplanar ground overlays (roads over water over
         # land cover over terrain).
-        "material_layers": {m: max(c.items(), key=lambda kv: kv[1])[0] for m, c in layer_tris.items()},
+        "material_layers": {
+            m: max(c.items(), key=lambda kv: kv[1])[0]
+            for m, c in layer_tris.items()
+        },
         "moving_materials": moving_materials,
     }
     return parts, info
@@ -590,7 +644,9 @@ def _scene_mesh_store():
     }
 
 
-def _focus_key(hidden_layers, focus, budget: int | None = DETAIL_BUDGET_TRIANGLES):
+def _focus_key(
+    hidden_layers, focus, budget: int | None = DETAIL_BUDGET_TRIANGLES
+):
     """The focus as part of a cache key: only when it decides anything.
 
     Rounded to 25 m so a TX nudged by a metre does not re-weld the city.
@@ -601,11 +657,18 @@ def _focus_key(hidden_layers, focus, budget: int | None = DETAIL_BUDGET_TRIANGLE
         or all(layer in (hidden_layers or ()) for layer in DETAIL_LAYERS)
     ):
         return None
-    return tuple(round(float(v) / 25.0) * 25.0 for v in np.asarray(focus, dtype=float)[:2])
+    return tuple(
+        round(float(v) / 25.0) * 25.0
+        for v in np.asarray(focus, dtype=float)[:2]
+    )
 
 
 def scene_mesh_parts(
-    scene, hidden_layers=(), background=False, focus=None, budget: int | None = DETAIL_BUDGET_TRIANGLES
+    scene,
+    hidden_layers=(),
+    background=False,
+    focus=None,
+    budget: int | None = DETAIL_BUDGET_TRIANGLES,
 ):
     """Welded geometry per radio material, optionally built off-thread.
 
@@ -684,11 +747,17 @@ def scene_mesh_traces(
     rebuilt per call, which is why opacity and the legend flag are
     applied here and not baked into that cache.
     """
-    built = scene_mesh_parts(scene, hidden_layers, background=background, focus=focus, budget=budget)
+    built = scene_mesh_parts(
+        scene, hidden_layers, background=background, focus=focus, budget=budget
+    )
     if built is None:
         return None
     parts, info = built
-    if budget is not None and 3 * (info.get("triangles", 0) + info.get("vertices", 0)) > MAX_BACKDROP_VALUES:
+    if (
+        budget is not None
+        and 3 * (info.get("triangles", 0) + info.get("vertices", 0))
+        > MAX_BACKDROP_VALUES
+    ):
         # Sent anyway it never appears: the chart serialises the figure to
         # one string and the browser's string limit ends it there.
         return [], {**info, "too_heavy": True}
@@ -710,7 +779,11 @@ def scene_mesh_traces(
             hoverinfo="name",
             meta={
                 "layer": (info.get("material_layers") or {}).get(mat_name, ""),
-                **({"motion_id": mat_name} if mat_name in moving_materials else {}),
+                **(
+                    {"motion_id": mat_name}
+                    if mat_name in moving_materials
+                    else {}
+                ),
             },
         )
         for mat_name, color, x, y, z, i, j, k in parts
@@ -729,12 +802,20 @@ def backdrop_note(info) -> str | None:
     radius = info.get("detail_radius_m")
     if radius is None:
         return None
-    shown = [layer for layer in DETAIL_LAYERS if layer not in (info.get("hidden_layers") or ())]
-    what = " & ".join(LAYER_LABELS.get(layer, layer).split(" (")[0] for layer in shown)
+    shown = [
+        layer
+        for layer in DETAIL_LAYERS
+        if layer not in (info.get("hidden_layers") or ())
+    ]
+    what = " & ".join(
+        LAYER_LABELS.get(layer, layer).split(" (")[0] for layer in shown
+    )
     budget = f"{DETAIL_BUDGET_TRIANGLES / 1e6:g}M-triangle budget"
     if radius <= 0:
         return f"{what} left out: the other layers already fill the {budget} — hide land cover."
-    return f"{what} drawn within {radius:.0f} m of the devices only ({budget})."
+    return (
+        f"{what} drawn within {radius:.0f} m of the devices only ({budget})."
+    )
 
 
 #: How the layer filter names its options.
@@ -776,10 +857,12 @@ def scene_display_controls(
         # offering a filter with one bucket in it.
         from utils.i18n import tr
 
-        host.caption(tr(
-            "This scene has merged geometry. Individual layers are unavailable.",
-            "Геометрия сцены объединена. Отдельные слои недоступны.",
-        ))
+        host.caption(
+            tr(
+                "This scene has merged geometry. Individual layers are unavailable.",
+                "Геометрия сцены объединена. Отдельные слои недоступны.",
+            )
+        )
         hidden: list = []
     else:
         if hide_key not in st.session_state:
@@ -790,7 +873,9 @@ def scene_display_controls(
             "Hide layers",
             options,
             key=hide_key,
-            format_func=lambda layer: f"{LAYER_LABELS.get(layer, layer)} ({counts.get(layer, 0):,})",
+            format_func=lambda layer: (
+                f"{LAYER_LABELS.get(layer, layer)} ({counts.get(layer, 0):,})"
+            ),
             help=(
                 "Plotly re-sends every triangle on every rerun, so hiding "
                 "the bulky layers is what makes a big scene usable. Off by "

@@ -49,7 +49,13 @@ def _cuda_devices(cuda) -> list[int]:
     active = []
     for device in range(count.value):
         flags, state = ctypes.c_uint(0), ctypes.c_int(0)
-        if cuda.cuDevicePrimaryCtxGetState(device, ctypes.byref(flags), ctypes.byref(state)) == 0 and state.value:
+        if (
+            cuda.cuDevicePrimaryCtxGetState(
+                device, ctypes.byref(flags), ctypes.byref(state)
+            )
+            == 0
+            and state.value
+        ):
             active.append(device)
     return active
 
@@ -67,7 +73,10 @@ def _device_free_bytes(cuda, devices: list[int]) -> int:
             if cuda.cuCtxPushCurrent_v2(ctx) != 0:
                 continue
             free, total = ctypes.c_size_t(0), ctypes.c_size_t(0)
-            if cuda.cuMemGetInfo_v2(ctypes.byref(free), ctypes.byref(total)) == 0:
+            if (
+                cuda.cuMemGetInfo_v2(ctypes.byref(free), ctypes.byref(total))
+                == 0
+            ):
                 total_free += int(free.value)
             cuda.cuCtxPopCurrent_v2(ctypes.byref(ctypes.c_void_p()))
         finally:
@@ -85,7 +94,10 @@ def _trim_cuda_pools(cuda, devices: list[int]) -> None:
     import ctypes
 
     for device in devices:
-        for getter in (cuda.cuDeviceGetMemPool, cuda.cuDeviceGetDefaultMemPool):
+        for getter in (
+            cuda.cuDeviceGetMemPool,
+            cuda.cuDeviceGetDefaultMemPool,
+        ):
             pool = ctypes.c_void_p()
             if getter(ctypes.byref(pool), device) == 0 and pool.value:
                 cuda.cuMemPoolTrimTo(pool, ctypes.c_size_t(0))
@@ -204,7 +216,9 @@ def gpu_memory_held_bytes():
     return 0
 
 
-def release_plugin_resources(plugin_name: str, held_before: int | None) -> None:
+def release_plugin_resources(
+    plugin_name: str, held_before: int | None
+) -> None:
     """Release the plugin's idle loky pool and log remaining process VRAM."""
     pool = release_worker_pool()
     freed = release_gpu_memory()
@@ -265,9 +279,7 @@ def submit_gpu_job[T](
 ) -> T | None: ...
 
 
-def submit_gpu_job(
-    key, fn, *args, background=True, warm_group=None, **kwargs
-):
+def submit_gpu_job(key, fn, *args, background=True, warm_group=None, **kwargs):
     """Run ``fn`` in a child process and reclaim its VRAM when it is done.
 
     This is the only way to get GPU memory back from Sionna RT: Dr.Jit's
@@ -433,7 +445,17 @@ def is_device_oom(exc):
         text = str(node).lower()
         if "cuda_error_out_of_memory" in text or (
             "out of memory" in text
-            and any(marker in text for marker in ("cuda", "gpu", "vram", "jit_malloc", "optix", "resource_exhausted"))
+            and any(
+                marker in text
+                for marker in (
+                    "cuda",
+                    "gpu",
+                    "vram",
+                    "jit_malloc",
+                    "optix",
+                    "resource_exhausted",
+                )
+            )
         ):
             return True
         node = node.__cause__ or node.__context__
@@ -458,7 +480,13 @@ def exception_text(exc):
         if text not in parts:
             parts.append(text)
         node = node.__cause__ or node.__context__
-    return " ← ".join(reversed(parts)) if len(parts) > 1 else parts[0] if parts else ""
+    return (
+        " ← ".join(reversed(parts))
+        if len(parts) > 1
+        else parts[0]
+        if parts
+        else ""
+    )
 
 
 def device_free_bytes():
@@ -502,10 +530,18 @@ def gpu_memory_held_by_others():
     return held
 
 
-
 def submit_gpu_batch(
-    group, jobs, *, size, on_result=None, on_wait=None, on_notice=None,
-    vram_profiles=None, on_activity=None, worker_env=None, startup_scene=None,
+    group,
+    jobs,
+    *,
+    size,
+    on_result=None,
+    on_wait=None,
+    on_notice=None,
+    vram_profiles=None,
+    on_activity=None,
+    worker_env=None,
+    startup_scene=None,
 ):
     """Run several solver jobs across a group's own children, in parallel.
 
@@ -562,7 +598,8 @@ def submit_gpu_batch(
     size = min(solver_process_limit(size), len(jobs))
     vram = (
         SolverVram(vram_profiles, ledger=process_vram_ledger())
-        if vram_profiles is not None else None
+        if vram_profiles is not None
+        else None
     )
     # `size` is how many run at once; `jobs` may be many more than that.
     store = _gpu_pool_store()
@@ -652,7 +689,8 @@ def submit_gpu_batch(
             progress = (jobs[index][2] or {}).get("progress_path")
             if slot not in active or (progress and os.path.exists(progress)):
                 _SOLVER_SCENE_STARTUP_RSS[startup_scene] = max(
-                    peak, _SOLVER_SCENE_STARTUP_RSS.get(startup_scene, 0),
+                    peak,
+                    _SOLVER_SCENE_STARTUP_RSS.get(startup_scene, 0),
                 )
                 starting.pop(slot)
             else:
@@ -664,7 +702,10 @@ def submit_gpu_batch(
         estimate = max(2 * 1024**3, measured * 5 // 4)
         reserved = sum(max(0, estimate - rss) for rss in resident.values())
         headroom, _ = solver_memory_headroom()
-        return headroom is None or headroom >= SOLVER_TRIM_HEADROOM_BYTES + estimate + reserved
+        return (
+            headroom is None
+            or headroom >= SOLVER_TRIM_HEADROOM_BYTES + estimate + reserved
+        )
 
     def _open(slot):
         slots[slot] = _new_pool()
@@ -674,7 +715,11 @@ def submit_gpu_batch(
     def _profile(slot):
         """The scene a slot's child holds, kept on the pool across batches."""
         pool = slots[slot]
-        return getattr(pool, "_solver_profile", None) if pool is not None else None
+        return (
+            getattr(pool, "_solver_profile", None)
+            if pool is not None
+            else None
+        )
 
     def _feed(slot, index):
         fn, args, kwargs = jobs[index]
@@ -721,28 +766,47 @@ def submit_gpu_batch(
         # CPU-sized parallelism instead.
         unobservable = vram.snapshot is None and not gpu_disabled()
         while queue and idle:
-            if len(inflight) >= ram_limit or (inflight and _solver_memory_low()):
+            if len(inflight) >= ram_limit or (
+                inflight and _solver_memory_low()
+            ):
                 break
-            if inflight and (unobservable or any(
-                contended_ooms[index] >= 2 for index, _, _ in inflight.values()
-            )):
+            if inflight and (
+                unobservable
+                or any(
+                    contended_ooms[index] >= 2
+                    for index, _, _ in inflight.values()
+                )
+            ):
                 break
             room = vram.available(inflight, slots)
             can_start_cold = _startup_headroom()
             pair = None
+            tried = set()
             for index in admission_candidates(
                 queue, contended_ooms, waits_for, bool(inflight)
             ):
-                key, _ = vram.profiles[index]
+                # Every block of one trajectory has the same memory profile.
+                # Check it once per admission pass, after filtering waiting jobs.
+                key, initial = vram.profiles[index]
+                if (key, initial) in tried:
+                    continue
+                tried.add((key, initial))
                 slot = max(
                     idle,
-                    key=lambda s: (slots[s] is not None and _profile(s) == key,
-                                   slots[s] is not None),
+                    key=lambda s: (
+                        slots[s] is not None and _profile(s) == key,
+                        slots[s] is not None,
+                    ),
                 )
-                resident = vram.resident(slots[slot]) if _profile(slot) == key else 0
+                resident = (
+                    vram.resident(slots[slot]) if _profile(slot) == key else 0
+                )
                 if inflight and _profile(slot) != key and not can_start_cold:
                     continue
-                if room is None or max(0, vram.demand(index) - resident) <= room:
+                if (
+                    room is None
+                    or max(0, vram.demand(index) - resident) <= room
+                ):
                     pair = (index, slot)
                     break
             if pair is None:
@@ -750,7 +814,9 @@ def submit_gpu_batch(
                 # admission can be blocked by idle scenes from the old one.
                 queued_profiles = {vram.profiles[index][0] for index in queue}
                 stale = [
-                    slot for slot in idle if vram.resident(slots[slot])
+                    slot
+                    for slot in idle
+                    if vram.resident(slots[slot])
                     and _profile(slot) not in queued_profiles
                 ]
                 if stale:
@@ -760,12 +826,21 @@ def submit_gpu_batch(
                     continue
                 if inflight or vram.foreign:
                     break
-                # Stale scenes on idle workers can prevent the next job
-                # from fitting. Reclaim them before giving it a solo try.
-                for slot in idle:
-                    if slots[slot] is not None:
-                        _drop(slot, replace=False)
-                vram.sample(inflight, slots)
+                if _live():
+                    for slot in idle:
+                        if slots[slot] is not None:
+                            _drop(slot, replace=False)
+                    vram.sample(inflight, slots)
+                    continue
+                # Other GPU users may have no StreamFlex lease. Wait for
+                # space even for the first job. Only an estimate larger
+                # than the entire usable card needs a solo probe.
+                snap = vram.snapshot
+                if (
+                    snap is not None
+                    and vram.demand(queue[0]) <= snap.total - snap.headroom
+                ):
+                    break
                 pair = (queue[0], idle[0])
             index, slot = pair
             queue.remove(index)
@@ -773,7 +848,10 @@ def submit_gpu_batch(
             idle.remove(slot)
             if slots[slot] is None:
                 _open(slot)
-            if startup_scene is not None and _profile(slot) != vram.profiles[index][0]:
+            if (
+                startup_scene is not None
+                and _profile(slot) != vram.profiles[index][0]
+            ):
                 starting[slot] = (index, 0)
             _feed(slot, index)
             if contended_ooms[index] >= 2:
@@ -819,11 +897,21 @@ def submit_gpu_batch(
             if vram is not None and landed:
                 vram.sample(inflight, slots)
             wave = tuple(inflight)
-            failed = {future: future.exception() for future in landed if not future.cancelled()}
-            wave_oom = any(is_device_oom(error) for error in failed.values() if error is not None)
+            failed = {
+                future: future.exception()
+                for future in landed
+                if not future.cancelled()
+            }
+            wave_oom = any(
+                is_device_oom(error)
+                for error in failed.values()
+                if error is not None
+            )
             if vram is not None and wave_oom:
                 oom_peers.update(wave)
-            for future in sorted(landed, key=lambda future: inflight[future][0]):
+            for future in sorted(
+                landed, key=lambda future: inflight[future][0]
+            ):
                 index, slot, _t0 = inflight.pop(future)
                 shared_gpu = future in concurrent_jobs
                 had_peer_oom = future in oom_peers
@@ -837,14 +925,23 @@ def submit_gpu_batch(
                     if vram is not None and had_peer_oom and not device_oom:
                         # A failing CUDA allocation may invalidate a sibling's
                         # Dr.Jit loop without preserving its allocator error.
-                        device_oom = str(exc).startswith("dr.while_loop(): encountered an exception")
+                        device_oom = str(exc).startswith(
+                            "dr.while_loop(): encountered an exception"
+                        )
                     if not (died or device_oom):
                         raise
                     if device_oom and vram is not None:
-                        vram.out_of_memory(index, slots[slot], exception_text(exc), admitted_bytes[index])
+                        vram.out_of_memory(
+                            index,
+                            slots[slot],
+                            exception_text(exc),
+                            admitted_bytes[index],
+                        )
                         if shared_gpu or vram.foreign:
                             contended_ooms[index] += 1
-                            waits_for[index] = tuple(peer for peer in wave if peer is not future)
+                            waits_for[index] = tuple(
+                                peer for peer in wave if peer is not future
+                            )
                             queue.append(index)
                             _drop(slot, replace=False)
                             _notice(
@@ -881,7 +978,11 @@ def submit_gpu_batch(
                     )
                     oom_kills = kills
                     queue.insert(0, index)
-                    shrink = memory and _live() > 1 and (vram is None or not device_oom)
+                    shrink = (
+                        memory
+                        and _live() > 1
+                        and (vram is None or not device_oom)
+                    )
                     if vram is not None and shrink and not device_oom:
                         ram_limit = min(ram_limit, _live() - 1)
                     _notice(
@@ -912,7 +1013,9 @@ def submit_gpu_batch(
             if now >= next_memory_check:
                 next_memory_check = now + SOLVER_MEMORY_POLL_S
                 if _live() > 1 and _solver_memory_low():
-                    idle = [slot for slot in _idle() if slots[slot] is not None]
+                    idle = [
+                        slot for slot in _idle() if slots[slot] is not None
+                    ]
                     if vram is not None:
                         ram_limit = min(ram_limit, _live() - 1)
                     if idle:
@@ -944,7 +1047,9 @@ def submit_gpu_batch(
             if on_result is not None:
                 for index in completed:
                     on_result(index, _time.time() - started)
-            if on_wait is not None and (inflight or (vram is not None and queue)):
+            if on_wait is not None and (
+                inflight or (vram is not None and queue)
+            ):
                 on_wait()
     except BaseException:
         # Whatever ends the batch early -- a job's own error, attempts used

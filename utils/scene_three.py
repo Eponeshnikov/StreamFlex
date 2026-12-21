@@ -83,7 +83,9 @@ def renderer_control(
     return value or DEFAULT_RENDERER
 
 
-def on_page_control(key: str, container=None, *, value: bool = True, on_change=None) -> bool:
+def on_page_control(
+    key: str, container=None, *, value: bool = True, on_change=None
+) -> bool:
     """Draw the 3D view on this page, or only offer it as a download.
 
     Off, no mesh crosses the websocket and the browser renders nothing: the
@@ -121,7 +123,9 @@ def three_ready() -> str | None:
             "three.js needs `server.enableStaticServing = true` in "
             "`.streamlit/config.toml` (restart the app after setting it)."
         )
-    if not os.path.isfile(os.path.join(STATIC_DIR, "three", "three.module.js")):
+    if not os.path.isfile(
+        os.path.join(STATIC_DIR, "three", "three.module.js")
+    ):
         return "three.js is missing from `static/three/`."
     return None
 
@@ -165,9 +169,9 @@ def _fingerprint(*arrays) -> str:
 
 # Offline exports pack blobs directly into HTML. Large exports must not add
 # raw files to the cache used by Streamlit's static server.
-_BLOB_WRITER: contextvars.ContextVar[Callable[[str, list[np.ndarray]], None] | None] = (
-    contextvars.ContextVar("sf3d_blob_writer", default=None)
-)
+_BLOB_WRITER: contextvars.ContextVar[
+    Callable[[str, list[np.ndarray]], None] | None
+] = contextvars.ContextVar("sf3d_blob_writer", default=None)
 
 
 def _blob_path(url: str) -> str:
@@ -191,7 +195,12 @@ def _write_blob(name: str, parts: list[np.ndarray]) -> None:
     _prune()
 
 
-def _write_rows(prefix: str, rows: np.ndarray, *identity, dtype: type[np.generic] = np.float32) -> list[str]:
+def _write_rows(
+    prefix: str,
+    rows: np.ndarray,
+    *identity,
+    dtype: type[np.generic] = np.float32,
+) -> list[str]:
     """Rows (float32 unless ``dtype``) as one or more files, each under ``MAX_BLOB_BYTES``.
 
     Streamlit serves nothing over 200 MB: 7 200 walking people over 1 500
@@ -212,7 +221,11 @@ def _write_rows(prefix: str, rows: np.ndarray, *identity, dtype: type[np.generic
 
 def _prune() -> None:
     try:
-        files = [os.path.join(SCENE3D_DIR, f) for f in os.listdir(SCENE3D_DIR) if f.endswith(".bin")]
+        files = [
+            os.path.join(SCENE3D_DIR, f)
+            for f in os.listdir(SCENE3D_DIR)
+            if f.endswith(".bin")
+        ]
         files.sort(key=os.path.getmtime, reverse=True)
         recent = time.time() - PRUNE_GRACE_S
         total = 0
@@ -237,14 +250,22 @@ def _static_bytes() -> int:
 
 def _mesh_pieces(positions, faces, colors):
     """Split a mesh whose file would exceed MAX_BLOB_BYTES (rarely needed)."""
-    size = positions.nbytes + faces.nbytes + (0 if colors is None else colors.nbytes)
+    size = (
+        positions.nbytes
+        + faces.nbytes
+        + (0 if colors is None else colors.nbytes)
+    )
     if size <= MAX_BLOB_BYTES or len(faces) < 2:
         return [(positions, faces, colors)]
     half = len(faces) // 2
     out = []
     for chunk in (faces[:half], faces[half:]):
         used, inverse = np.unique(chunk.reshape(-1), return_inverse=True)
-        sub = (positions[used], inverse.reshape(-1, 3).astype(np.uint32), None if colors is None else colors[used])
+        sub = (
+            positions[used],
+            inverse.reshape(-1, 3).astype(np.uint32),
+            None if colors is None else colors[used],
+        )
         out += _mesh_pieces(*sub)
     return out
 
@@ -256,7 +277,11 @@ def _ground_priority(trace) -> int:
     water and squares in one plane over the terrain; the viewer pulls the
     upper ones forward in depth so the picture does not flicker.
     """
-    layer = str((trace.meta or {}).get("layer", "") if isinstance(trace.meta, dict) else "")
+    layer = str(
+        (trace.meta or {}).get("layer", "")
+        if isinstance(trace.meta, dict)
+        else ""
+    )
     name = str(trace.name or "").lower()
     if layer == "terrain":
         return 1
@@ -270,7 +295,9 @@ def _ground_priority(trace) -> int:
 def _trace_array(value, dtype):
     """Read coordinates before or after a Plotly figure crosses a process boundary."""
     if isinstance(value, dict) and "bdata" in value and "dtype" in value:
-        value = np.frombuffer(base64.b64decode(value["bdata"]), dtype=np.dtype(value["dtype"]))
+        value = np.frombuffer(
+            base64.b64decode(value["bdata"]), dtype=np.dtype(value["dtype"])
+        )
     return np.asarray(() if value is None else value, dtype=dtype)
 
 
@@ -278,19 +305,33 @@ def _mesh_entries(trace) -> list[dict]:
     x = _trace_array(trace.x, np.float32)
     if x.size == 0 or trace.i is None:
         return []
-    positions = np.stack([x, _trace_array(trace.y, np.float32), _trace_array(trace.z, np.float32)], 1)
+    positions = np.stack(
+        [
+            x,
+            _trace_array(trace.y, np.float32),
+            _trace_array(trace.z, np.float32),
+        ],
+        1,
+    )
     faces = np.stack([_trace_array(trace[c], np.uint32) for c in "ijk"], 1)
     colors = None
     if trace.facecolor is not None and len(trace.facecolor):
         # Per-face colours as vertex colours: the meshes that carry them
         # (traffic: cars and people) share no vertices between colours.
         palette: dict[str, tuple] = {}
-        face_rgb = np.array([palette.setdefault(c, _rgb(c)) for c in trace.facecolor], dtype=np.float32)
+        face_rgb = np.array(
+            [palette.setdefault(c, _rgb(c)) for c in trace.facecolor],
+            dtype=np.float32,
+        )
         colors = np.zeros((len(positions), 3), dtype=np.uint8)
-        colors[faces.reshape(-1)] = np.repeat(np.round(face_rgb * 255), 3, axis=0).astype(np.uint8)
+        colors[faces.reshape(-1)] = np.repeat(
+            np.round(face_rgb * 255), 3, axis=0
+        ).astype(np.uint8)
     out = []
     for pos, fac, col in _mesh_pieces(positions, faces, colors):
-        name = f"{_fingerprint(pos, fac, *(() if col is None else (col,)))}.bin"
+        name = (
+            f"{_fingerprint(pos, fac, *(() if col is None else (col,)))}.bin"
+        )
         _write_blob(name, [pos, fac] + ([] if col is None else [col]))
         out.append(
             {
@@ -299,11 +340,17 @@ def _mesh_entries(trace) -> list[dict]:
                 "nt": len(fac),
                 "colors": col is not None,
                 "color": list(_rgb(trace.color)),
-                "opacity": float(1.0 if trace.opacity is None else trace.opacity),
+                "opacity": float(
+                    1.0 if trace.opacity is None else trace.opacity
+                ),
                 "name": str(trace.name or "mesh"),
                 "priority": _ground_priority(trace),
-                **({"motion_id": trace.meta["motion_id"]}
-                   if isinstance(trace.meta, dict) and trace.meta.get("motion_id") else {}),
+                **(
+                    {"motion_id": trace.meta["motion_id"]}
+                    if isinstance(trace.meta, dict)
+                    and trace.meta.get("motion_id")
+                    else {}
+                ),
             }
         )
     return out
@@ -317,7 +364,9 @@ def _coords(trace) -> np.ndarray:
     """
     if trace is None:
         return np.zeros((0, 3), np.float32)
-    cols = [_trace_array(getattr(trace, c), np.float32).reshape(-1) for c in "xyz"]
+    cols = [
+        _trace_array(getattr(trace, c), np.float32).reshape(-1) for c in "xyz"
+    ]
     n = min(len(c) for c in cols)
     return np.stack([c[:n] for c in cols], 1)
 
@@ -343,24 +392,52 @@ def _scatter_entries(trace) -> list[dict]:
     name = str(trace.name or "")
     if "lines" in mode:
         color = trace.line.color if trace.line is not None else None
-        out.append({"kind": "line", "xyz": xyz, "color": list(_rgb(color, (0.3, 0.3, 0.9))),
-                    "opacity": opacity, "name": name})
+        out.append(
+            {
+                "kind": "line",
+                "xyz": xyz,
+                "color": list(_rgb(color, (0.3, 0.3, 0.9))),
+                "opacity": opacity,
+                "name": name,
+            }
+        )
     if "markers" in mode or "text" in mode:
         marker = trace.marker
         color = marker.color if marker is not None else None
         colors = None
-        if isinstance(color, (list, tuple, np.ndarray)) and len(color) and isinstance(color[0], str):
+        if (
+            isinstance(color, (list, tuple, np.ndarray))
+            and len(color)
+            and isinstance(color[0], str)
+        ):
             colors = [list(_rgb(c)) for c in color]
             color = None
-        size = marker.size if marker is not None and isinstance(marker.size, (int, float)) else 6
-        text = list(trace.text) if isinstance(trace.text, (list, tuple)) else None
-        out.append({"kind": "points", "xyz": xyz, "color": list(_rgb(color, (0.9, 0.2, 0.2))),
-                    "colors": colors, "size": float(size), "opacity": opacity, "name": name,
-                    "text": text if text and len(text) <= 400 else None})
+        size = (
+            marker.size
+            if marker is not None and isinstance(marker.size, (int, float))
+            else 6
+        )
+        text = (
+            list(trace.text) if isinstance(trace.text, (list, tuple)) else None
+        )
+        out.append(
+            {
+                "kind": "points",
+                "xyz": xyz,
+                "color": list(_rgb(color, (0.9, 0.2, 0.2))),
+                "colors": colors,
+                "size": float(size),
+                "opacity": opacity,
+                "name": name,
+                "text": text if text and len(text) <= 400 else None,
+            }
+        )
     return out
 
 
-def _instance_track(base, ti: int, per_frame: list[dict]) -> dict[str, Any] | None:
+def _instance_track(
+    base, ti: int, per_frame: list[dict]
+) -> dict[str, Any] | None:
     """A moving trace that asks for 3D bodies: one template, a pose per body.
 
     The trace carries ``meta.instances = {"vertices", "faces"}`` (the body
@@ -373,23 +450,43 @@ def _instance_track(base, ti: int, per_frame: list[dict]) -> dict[str, Any] | No
     template = meta.get("instances")
     if not isinstance(template, dict):
         return None
+    # Articulated actors have a 3×4 world matrix per limb. Ordinary
+    # vehicle/crowd tracks keep their compact yaw + scales representation.
+    affine = bool(template.get("affine"))
     rows, offsets, start = [], [], 0
     for by_trace in per_frame:
         tr = by_trace.get(ti)
         xyz = _coords(tr)
-        pose = _trace_array(tr.customdata if tr is not None else None, np.float32).reshape(-1, 5)
+        pose = _trace_array(
+            tr.customdata if tr is not None else None, np.float32
+        ).reshape(-1, 12 if affine else 5)
         n = min(len(xyz), len(pose))
         offsets.append(start)
-        rows.append(np.column_stack([xyz[:n, :2], pose[:n]]).astype(np.float32))
+        rows.append(
+            pose[:n]
+            if affine
+            else np.column_stack([xyz[:n, :2], pose[:n]]).astype(np.float32)
+        )
         start += n
     offsets.append(start)
-    blob = np.concatenate(rows) if rows else np.zeros((0, 7), np.float32)
+    blob = (
+        np.concatenate(rows)
+        if rows
+        else np.zeros((0, 12 if affine else 7), np.float32)
+    )
     urls = _write_rows("inst", blob, np.asarray(offsets))
     marker = base.marker
     return {
         "kind": "instances",
+        **({"affine": True} if affine else {}),
         "name": str(base.name or f"trace {ti}"),
-        "color": list(_rgb(marker.color if marker is not None and isinstance(marker.color, str) else None)),
+        "color": list(
+            _rgb(
+                marker.color
+                if marker is not None and isinstance(marker.color, str)
+                else None
+            )
+        ),
         "opacity": float(1.0 if base.opacity is None else base.opacity),
         "urls": urls,
         "count": len(blob),
@@ -416,25 +513,61 @@ def _body_tracks(fig, n_frames: int) -> list[dict[str, Any]]:
         b = entry["bodies"]
         q = np.ascontiguousarray(b.q, dtype=np.int16)
         if q.shape[0] != n_frames:
-            raise ValueError(f"{entry['name']}: {q.shape[0]} frames of bodies for {n_frames} frames")
-        delta = q.copy()
-        np.subtract(q[1:], q[:-1], out=delta[1:])  # int16: wraps, and so does the sum back
-        urls = _write_rows("bodies", delta.reshape(len(q), -1), np.asarray(b.origin), dtype=np.int16)
+            raise ValueError(
+                f"{entry['name']}: {q.shape[0]} frames of bodies for {n_frames} frames"
+            )
         template = entry["template"]
+        model = {
+            "name": str(entry["name"]),
+            **(
+                {"vehicle_finish": True} if entry.get("vehicle_finish") else {}
+            ),
+            "color": list(_rgb(entry.get("color"))),
+            "opacity": float(entry.get("opacity", 1.0)),
+            "vertices": [float(v) for v in template.get("vertices", [])],
+            "faces": [int(v) for v in template.get("faces", [])],
+        }
+        matrices = getattr(b, "matrices", None)
+        if matrices is not None:
+            if q.shape[1] != 1 or matrices.shape != (n_frames, 3, 4):
+                raise ValueError(
+                    f"{entry['name']}: expected one carrier pose per frame"
+                )
+            rows = matrices.reshape(n_frames, 12)
+            valid = np.isfinite(rows).all(axis=1)
+            offsets = np.r_[0, np.cumsum(valid)]
+            out.append(
+                {
+                    **model,
+                    "kind": "instances",
+                    "affine": True,
+                    "urls": _write_rows("inst", rows[valid], offsets),
+                    "count": int(offsets[-1]),
+                    "offsets": offsets.tolist(),
+                }
+            )
+            continue
+        delta = q.copy()
+        np.subtract(
+            q[1:], q[:-1], out=delta[1:]
+        )  # int16: wraps, and so does the sum back
+        urls = _write_rows(
+            "bodies",
+            delta.reshape(len(q), -1),
+            np.asarray(b.origin),
+            dtype=np.int16,
+        )
         out.append(
             {
+                **model,
                 "kind": "bodies",
-                "name": str(entry["name"]),
-                **({"vehicle_finish": True} if entry.get("vehicle_finish") else {}),
-                "color": list(_rgb(entry.get("color"))),
-                "opacity": float(entry.get("opacity", 1.0)),
                 "urls": urls,
                 "n": int(q.shape[1]),
                 "origin": [float(v) for v in b.origin],
                 "unit": [float(b.unit_xy), float(b.unit_z)],
-                "scale": np.round(np.asarray(b.scale, np.float64), 4).reshape(-1).tolist(),
-                "vertices": [float(v) for v in template.get("vertices", [])],
-                "faces": [int(v) for v in template.get("faces", [])],
+                "scale": np.round(np.asarray(b.scale, np.float64), 4)
+                .reshape(-1)
+                .tolist(),
             }
         )
     return out
@@ -465,7 +598,9 @@ def _animation(fig) -> tuple[dict[str, Any] | None, set[int]]:
         return None, set()
     per_frame = []
     for f in frames:
-        by_trace = dict(zip((int(t) for t in f.traces or ()), f.data or (), strict=False))
+        by_trace = dict(
+            zip((int(t) for t in f.traces or ()), f.data or (), strict=False)
+        )
         per_frame.append(by_trace)
     tracks, parts, start = [], [], 0
     for ti in animated:
@@ -483,11 +618,21 @@ def _animation(fig) -> tuple[dict[str, Any] | None, set[int]]:
             parts.append(xyz)
             start += len(xyz)
             line = getattr(tr, "line", None) if tr is not None else None
-            colors.append(list(_rgb(line.color)) if line is not None and line.color else None)
+            colors.append(
+                list(_rgb(line.color))
+                if line is not None and line.color
+                else None
+            )
         offsets.append(start)
         marker = base.marker
-        color = (base.line.color if "lines" in mode and base.line is not None else None) or (
-            marker.color if marker is not None and isinstance(marker.color, str) else None
+        color = (
+            base.line.color
+            if "lines" in mode and base.line is not None
+            else None
+        ) or (
+            marker.color
+            if marker is not None and isinstance(marker.color, str)
+            else None
         )
         tracks.append(
             {
@@ -495,13 +640,19 @@ def _animation(fig) -> tuple[dict[str, Any] | None, set[int]]:
                 "name": str(base.name or f"trace {ti}"),
                 "color": list(_rgb(color, (0.9, 0.2, 0.2))),
                 "frame_colors": colors if any(colors) else None,
-                "size": float(marker.size) if marker is not None and isinstance(marker.size, (int, float)) else 6.0,
-                "opacity": float(1.0 if base.opacity is None else base.opacity),
+                "size": float(marker.size)
+                if marker is not None and isinstance(marker.size, (int, float))
+                else 6.0,
+                "opacity": float(
+                    1.0 if base.opacity is None else base.opacity
+                ),
                 "offsets": offsets,
             }
         )
     blob = np.concatenate(parts) if parts else np.zeros((0, 3), np.float32)
-    urls = _write_rows("anim", blob, np.asarray([t["offsets"] for t in tracks]))
+    urls = _write_rows(
+        "anim", blob, np.asarray([t["offsets"] for t in tracks])
+    )
     meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
     tracks += _body_tracks(fig, len(frames))
     animation = {
@@ -511,12 +662,19 @@ def _animation(fig) -> tuple[dict[str, Any] | None, set[int]]:
         "frame_ms": float(meta.get("frame_ms", 100.0)),
         "tracks": tracks,
     }
+    if "playback_view" in meta:
+        animation["view"] = meta["playback_view"]
     if offsets := getattr(fig, "_sf3d_translations", None):
         names = list(offsets)
         rows = np.stack([offsets[name] for name in names], axis=1)
         if rows.shape != (len(frames), len(names), 3):
-            raise ValueError("A moving mesh needs one xyz offset per playback frame")
-        animation["translations"] = {"names": names, "urls": _write_rows("offsets", rows)}
+            raise ValueError(
+                "A moving mesh needs one xyz offset per playback frame"
+            )
+        animation["translations"] = {
+            "names": names,
+            "urls": _write_rows("offsets", rows),
+        }
     return animation, set(animated)
 
 
@@ -529,7 +687,11 @@ def figure_manifest(
     for index, trace in enumerate(fig.data):
         if trace.type == "mesh3d":
             meshes += _mesh_entries(trace)
-        elif trace.type == "scatter3d" and trace.visible not in (False, "legendonly") and index not in animated:
+        elif (
+            trace.type == "scatter3d"
+            and trace.visible not in (False, "legendonly")
+            and index not in animated
+        ):
             items += _scatter_entries(trace)
     notes = [str(a.text) for a in (fig.layout.annotations or ()) if a.text]
     base = "/" + str(st.get_option("server.baseUrlPath") or "").strip("/")
@@ -594,13 +756,16 @@ _CSS = """
                border-radius: 4px; padding: 4px 6px; }
 .sf3d-legend label { display: block; white-space: nowrap; cursor: pointer; }
 .sf3d-legend i { display: inline-block; width: 10px; height: 10px; margin: 0 4px; border-radius: 2px; }
-.sf3d-play { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 8px; align-items: center;
+.sf3d-play { position: absolute; left: 8px; right: 8px; bottom: 8px; display: grid;
+             grid-template-columns: 2.5em minmax(0, 1fr) 6em; gap: 4px 8px; align-items: center;
              font: 12px var(--st-font, sans-serif); color: var(--st-text-color); padding: 4px 8px; border-radius: 4px;
              background: color-mix(in srgb, var(--st-secondary-background-color) 85%, transparent); }
 .sf3d-play button, .sf3d-play select { cursor: pointer; border: 1px solid var(--st-border-color, #888);
              border-radius: 4px; background: var(--st-secondary-background-color); color: var(--st-text-color); }
-.sf3d-slider { flex: 1; }
-.sf3d-time { min-width: 9em; text-align: right; font-variant-numeric: tabular-nums; }
+.sf3d-slider { min-width: 0; width: 100%; margin: 0; }
+.sf3d-speed { grid-column: 3; grid-row: 1; }
+.sf3d-time { grid-column: 1 / -1; grid-row: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+             white-space: nowrap; text-align: center; font-variant-numeric: tabular-nums; }
 """
 
 _JS = """
@@ -666,7 +831,10 @@ async function geometry(THREE, base, m) {
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, m.nv * 12, m.nt * 3), 1));
   if (m.colors) {
     const col = new Uint8Array(buf, m.nv * 12 + m.nt * 12, m.nv * 3);
-    g.setAttribute("color", new THREE.BufferAttribute(col, 3, true));
+    const linear = new Float32Array(col.length), tint = new THREE.Color();
+    for (let i = 0; i < col.length; i += 3)
+      tint.setRGB(col[i]/255, col[i+1]/255, col[i+2]/255, THREE.SRGBColorSpace).toArray(linear, i);
+    g.setAttribute("color", new THREE.BufferAttribute(linear, 3));
   }
   g.computeBoundingBox();
   g.computeBoundingSphere();
@@ -705,11 +873,17 @@ function makeViewer(root, lib) {
   };
   v.ui = ui;
   ui.toggle.onclick = () => {
+    if (!v.playing && v.anim && v.frame >= v.anim.labels.length - 1) setFrame(v, 0);
     v.playing = !v.playing;
     ui.toggle.textContent = v.playing ? "⏸" : "▶";
     v.lastTick = performance.now();
+    if (!v.playing && v.anim?.view?.travel) setFrame(v, v.frame);
   };
-  ui.slider.oninput = () => setFrame(v, Number(ui.slider.value));
+  ui.speed.onchange = () => { v.lastTick = performance.now(); };
+  ui.slider.oninput = () => {
+    v.lastTick = performance.now();
+    setFrame(v, Number(ui.slider.value));
+  };
   const resize = () => {
     const w = root.clientWidth || 800, h = root.clientHeight || 600;
     renderer.setSize(w, h, false);
@@ -727,7 +901,15 @@ function makeViewer(root, lib) {
       const n = Math.floor((now - v.lastTick) / step);
       if (n > 0) {
         v.lastTick += n * step;
-        setFrame(v, (v.frame + n) % v.anim.labels.length);
+        setFrame(v, v.frame + n);
+        if (v.frame === v.anim.labels.length - 1) {
+          v.playing = false;
+          ui.toggle.textContent = "▶";
+        }
+      }
+      if (v.anim.view?.travel?.[v.frame]) {
+        const u = 2 * (now - v.lastTick) / step - 1;
+        if (u > 0) movePositioner(v, u * u * (3 - 2 * u));
       }
     }
     controls.update();
@@ -776,8 +958,10 @@ function fit(v) {
   const c = box.getCenter(new v.lib.THREE.Vector3());
   const size = box.getSize(new v.lib.THREE.Vector3());
   const r = Math.max(size.x, size.y, size.z * 3, 10);
+  if (v.view?.target_z != null) c.z = v.view.target_z;
   v.controls.target.copy(c);
-  v.camera.position.set(c.x + 0.7 * r, c.y - 0.7 * r, c.z + 0.55 * r);
+  if (v.view?.eye) v.camera.position.fromArray(v.view.eye).add(c);
+  else v.camera.position.set(c.x + 0.7 * r, c.y - 0.7 * r, c.z + 0.55 * r);
   v.camera.near = Math.max(r / 5000, 0.05);
   v.camera.far = r * 20;
   v.camera.updateProjectionMatrix();
@@ -827,7 +1011,7 @@ async function updateMeshes(v, data) {
   disposeGroup(v.groups.meshes);
   data.meshes.forEach((m, n) => {
     const material = new THREE.MeshPhongMaterial({
-      color: m.colors ? 0xffffff : new THREE.Color(...m.color), vertexColors: m.colors,
+      color: m.colors ? 0xffffff : new THREE.Color(...m.color).convertSRGBToLinear(), vertexColors: m.colors,
       flatShading: true, side: THREE.DoubleSide, shininess: 5,
       // Ground overlays drawn in their stacking order where they share a plane.
       polygonOffset: m.priority > 0, polygonOffsetFactor: -2 * m.priority, polygonOffsetUnits: -4 * m.priority,
@@ -861,7 +1045,7 @@ function updateItems(v, data) {
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.Float32BufferAttribute(segs, 3));
       const obj = new THREE.LineSegments(g, new THREE.LineBasicMaterial({
-        color: new THREE.Color(...it.color), transparent: it.opacity < 1, opacity: it.opacity }));
+        color: new THREE.Color(...it.color).convertSRGBToLinear(), transparent: it.opacity < 1, opacity: it.opacity }));
       obj.userData = { name: it.name };
       v.groups.items.add(obj);
     } else {
@@ -872,7 +1056,7 @@ function updateItems(v, data) {
       g.setAttribute("position", new THREE.Float32BufferAttribute(flat, 3));
       if (it.colors) g.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
       const obj = new THREE.Points(g, new THREE.PointsMaterial({
-        color: it.colors ? 0xffffff : new THREE.Color(...it.color), vertexColors: !!it.colors,
+        color: it.colors ? 0xffffff : new THREE.Color(...it.color).convertSRGBToLinear(), vertexColors: !!it.colors,
         size: Math.max(it.size, 4), sizeAttenuation: false, transparent: it.opacity < 1, opacity: it.opacity }));
       obj.userData = { name: it.name };
       v.groups.items.add(obj);
@@ -981,7 +1165,7 @@ function setBodies(v, t, obj, f) {
 
 const _m = { mat: null, pos: null, quat: null, scale: null, axis: null };
 
-function setInstances(v, t, obj, f) {
+function setInstances(v, t, obj, f, travel = 0) {
   const { THREE } = v.lib;
   if (!_m.mat) {
     _m.mat = new THREE.Matrix4(); _m.pos = new THREE.Vector3(); _m.quat = new THREE.Quaternion();
@@ -991,6 +1175,21 @@ function setInstances(v, t, obj, f) {
   const i0 = t.offsets[f], i1 = t.offsets[f + 1];
   let n = 0;
   for (let i = i0; i < i1; i++) {
+    if (t.affine) {
+      const j = 12 * i;
+      _m.mat.set(rows[j], rows[j+1], rows[j+2], rows[j+3],
+                 rows[j+4], rows[j+5], rows[j+6], rows[j+7],
+                 rows[j+8], rows[j+9], rows[j+10], rows[j+11], 0, 0, 0, 1);
+      if (travel) {
+        const k = j + 12 * (i1 - i0);
+        for (let d = 0; d < 3; d++) {
+          const a = 4 * d + 3;
+          _m.mat.elements[12 + d] += travel * (rows[k+a] - rows[j+a]);
+        }
+      }
+      obj.setMatrixAt(n++, _m.mat);
+      continue;
+    }
     const r = 7 * i;
     if (!Number.isFinite(rows[r]) || !Number.isFinite(rows[r + 2])) continue;
     _m.pos.set(rows[r], rows[r + 1], rows[r + 2]);
@@ -1014,6 +1213,33 @@ function setMeshOffsets(v) {
   }
 }
 
+// Display only. The slider, slot timestamps and stored samples stay discrete.
+function movePositioner(v, travel) {
+  const { anim: a, frame: f } = v;
+  setLabel(v, f, a.view.moving_label);
+  a.tracks.forEach((t, k) => {
+    const obj = a.objs[k];
+    if (t.name === "Positioner" || t.name === "Carriage") {
+      setInstances(v, t, obj, f, travel);
+    } else if (t.name === "TX ↔ RX") {
+      obj.geometry.setDrawRange(0, 0);
+    } else if (t.name === "Mobile antenna" || t.name === "RX axis") {
+      const p = 3 * t.offsets[f], q = 3 * t.offsets[f+1];
+      obj.position.set(a.arr[q] - a.arr[p], a.arr[q+1] - a.arr[p+1],
+                       a.arr[q+2] - a.arr[p+2]).multiplyScalar(travel);
+    }
+  });
+}
+
+function setLabel(v, f, state = "") {
+  const title = [`${f + 1} / ${v.anim.labels.length}`, v.anim.labels[f], state].filter(Boolean).join(" · ");
+  if (v.ui.time.textContent !== title) {
+    v.ui.time.textContent = title;
+    v.ui.time.title = title;
+    v.ui.slider.setAttribute("aria-valuetext", title);
+  }
+}
+
 function setFrame(v, f) {
   const a = v.anim;
   if (!a) return;
@@ -1021,9 +1247,12 @@ function setFrame(v, f) {
   v.frame = f;
   setMeshOffsets(v);
   v.ui.slider.value = String(f);
-  v.ui.time.textContent = a.labels[f] || "";
+  setLabel(v, f);
   a.tracks.forEach((t, k) => {
     const obj = a.objs[k];
+    if (a.view?.travel && (t.name === "Mobile antenna" || t.name === "RX axis")) {
+      obj.position.set(0, 0, 0);
+    }
     if (t.kind === "instances") { setInstances(v, t, obj, f); return; }
     if (t.kind === "bodies") { setBodies(v, t, obj, f); return; }
     const attr = obj.geometry.getAttribute("position");
@@ -1040,7 +1269,7 @@ function setFrame(v, f) {
     attr.needsUpdate = true;
     obj.geometry.setDrawRange(0, n);
     const c = t.frame_colors && t.frame_colors[f];
-    if (c) obj.material.color.setRGB(c[0], c[1], c[2]);
+    if (c) obj.material.color.setRGB(c[0], c[1], c[2], v.lib.THREE.SRGBColorSpace);
   });
 }
 
@@ -1058,7 +1287,7 @@ async function updateAnimation(v, data) {
   let arr, rowsets, translations;
   try {
     arr = await animBlob(data.base, a.urls, a.points * 3);
-    rowsets = await Promise.all(a.tracks.map((t) => t.kind === "instances" ? animBlob(data.base, t.urls, t.count * 7)
+    rowsets = await Promise.all(a.tracks.map((t) => t.kind === "instances" ? animBlob(data.base, t.urls, t.count * (t.affine ? 12 : 7))
       : t.kind === "bodies" ? bodyRows(data.base, t, a.labels.length) : null));
     if (a.translations) {
       const {names, urls} = a.translations;
@@ -1080,7 +1309,7 @@ async function updateAnimation(v, data) {
       g.setIndex(t.faces);
       g.computeVertexNormals();
       const material = new THREE.MeshPhongMaterial({
-        color: new THREE.Color(...t.color), flatShading: true, side: THREE.DoubleSide, shininess: 30 });
+        color: new THREE.Color(...t.color).convertSRGBToLinear(), flatShading: true, side: THREE.DoubleSide, shininess: 5 });
       if (t.vehicle_finish) addVehicleFinish(THREE, material, g);
       const mesh = new THREE.InstancedMesh(g, material, most);
       mesh.count = 0;
@@ -1099,8 +1328,8 @@ async function updateAnimation(v, data) {
     g.setDrawRange(0, 0);
     const see = t.opacity < 1;
     const obj = t.kind === "line"
-      ? new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: new THREE.Color(...t.color), transparent: see, opacity: t.opacity }))
-      : new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(...t.color), size: Math.max(t.size, 4),
+      ? new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: new THREE.Color(...t.color).convertSRGBToLinear(), transparent: see, opacity: t.opacity }))
+      : new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(...t.color).convertSRGBToLinear(), size: Math.max(t.size, 4),
                                                        sizeAttenuation: false, transparent: see, opacity: t.opacity }));
     obj.frustumCulled = false;  // the bounding sphere is of the empty buffer
     obj.userData = { name: t.name };
@@ -1108,6 +1337,7 @@ async function updateAnimation(v, data) {
     return obj;
   });
   v.anim = { ...a, arr, objs, translations };
+  v.lastTick = performance.now();
   v.ui.slider.max = String(a.labels.length - 1);
   setFrame(v, Math.min(v.frame, a.labels.length - 1));
   applyMaterials(v);
@@ -1124,6 +1354,13 @@ export default function (component) {
       v = makeViewer(root, lib);
       viewers.set(parentElement, v);
     }
+    const view = data.animation?.view;
+    if (!!v.view !== !!view) {
+      v.fitted = false;
+      v.frame = 0;
+      v.hidden = new Set(view?.hidden || []);
+    }
+    v.view = view;
     v.focusOnItems = data.focus_on_items;
     legend(v, data);
     updateItems(v, data);
@@ -1151,14 +1388,22 @@ export default function (component) {
 # keep running the old JS against the new manifest (a new track kind the
 # old viewer silently does not draw -- the 3D bodies were simply missing).
 _COMPONENT = component(
-    "streamflex_scene_three_" + hashlib.sha1((_HTML + _CSS + _JS).encode()).hexdigest()[:10],
+    "streamflex_scene_three_"
+    + hashlib.sha1((_HTML + _CSS + _JS).encode()).hexdigest()[:10],
     html=_HTML,
     css=_CSS,
     js=_JS,
 )
 
 
-def three_chart(fig, *, key: str, height: int = 750, meshes=(), focus_on_items: bool = False) -> dict[str, Any] | None:
+def three_chart(
+    fig,
+    *,
+    key: str,
+    height: int = 750,
+    meshes=(),
+    focus_on_items: bool = False,
+) -> dict[str, Any] | None:
     """Draw a Plotly 3D figure and return the manifest for reuse on export."""
     problem = three_ready()
     if problem:
@@ -1226,13 +1471,20 @@ def _b64(data: bytes) -> str:
 
 def _pack_blob(chunks: Iterable[bytes | memoryview]) -> bytes:
     packed = io.BytesIO()
-    with gzip.GzipFile(fileobj=packed, mode="wb", compresslevel=1, mtime=0) as zipper:
+    with gzip.GzipFile(
+        fileobj=packed, mode="wb", compresslevel=1, mtime=0
+    ) as zipper:
         for chunk in chunks:
             zipper.write(chunk)
     return packed.getvalue()
 
 
-def standalone_html(fig, *, title: str = "Scene", prepared_manifest: dict[str, Any] | None = None) -> bytes:
+def standalone_html(
+    fig,
+    *,
+    title: str = "Scene",
+    prepared_manifest: dict[str, Any] | None = None,
+) -> bytes:
     """The figure as one HTML file that plays in any browser, offline.
 
     The same viewer as ``three_chart``; three.js and every binary mesh and
@@ -1251,7 +1503,11 @@ def standalone_html(fig, *, title: str = "Scene", prepared_manifest: dict[str, A
             return
         element_id = f"sf3d-blob-{len(ids)}"
         ids[url] = element_id
-        page.write(f'<script type="application/octet-stream" id="{element_id}">'.encode("ascii"))
+        page.write(
+            f'<script type="application/octet-stream" id="{element_id}">'.encode(
+                "ascii"
+            )
+        )
         page.write(base64.b64encode(_pack_blob(chunks)))
         page.write(b"</script>\n")
 
@@ -1270,7 +1526,9 @@ def standalone_html(fig, *, title: str = "Scene", prepared_manifest: dict[str, A
         ("sf3d-orbit", "OrbitControls.js"),
     ):
         with open(os.path.join(STATIC_DIR, "three", name), "rb") as fh:
-            write_text(f'<script type="text/plain" id="{element_id}">{_b64(fh.read())}</script>')
+            write_text(
+                f'<script type="text/plain" id="{element_id}">{_b64(fh.read())}</script>'
+            )
 
     data = prepared_manifest
     if data is not None:
@@ -1287,8 +1545,12 @@ def standalone_html(fig, *, title: str = "Scene", prepared_manifest: dict[str, A
             data = None
 
     if data is None:
+
         def pack_array(name: str, parts: list[np.ndarray]) -> None:
-            chunks = (memoryview(np.ascontiguousarray(part).reshape(-1)).cast("B") for part in parts)
+            chunks = (
+                memoryview(np.ascontiguousarray(part).reshape(-1)).cast("B")
+                for part in parts
+            )
             write_blob(f"scene3d/{name}", chunks)
 
         token = _BLOB_WRITER.set(pack_array)
@@ -1297,9 +1559,15 @@ def standalone_html(fig, *, title: str = "Scene", prepared_manifest: dict[str, A
         finally:
             _BLOB_WRITER.reset(token)
 
-    viewer = _JS.replace("export default function (component)", "const mount = function (component)", 1)
+    viewer = _JS.replace(
+        "export default function (component)",
+        "const mount = function (component)",
+        1,
+    )
     # JSON inside <script>: only "</" could end the element early.
-    manifest = json.dumps({**data, "base": ""}, separators=(",", ":")).replace("</", "<\\/")
+    manifest = json.dumps({**data, "base": ""}, separators=(",", ":")).replace(
+        "</", "<\\/"
+    )
     write_text(
         f'<script type="application/json" id="sf3d-blobs">{json.dumps(ids)}</script>',
         f'<script type="application/json" id="sf3d-data">{manifest}</script>',
@@ -1323,11 +1591,19 @@ def plotly_html(fig, *, title: str = "Scene") -> bytes:
         config={"scrollZoom": True, "displaylogo": False, "responsive": True},
         default_height="95vh",
     )
-    return page.replace("<head>", f"<head><title>{html.escape(title)}</title>", 1).encode("utf-8")
+    return page.replace(
+        "<head>", f"<head><title>{html.escape(title)}</title>", 1
+    ).encode("utf-8")
 
 
 def scene_download(
-    fig, *, renderer: str, key: str, name: str = "scene", container=None, label: str | None = None,
+    fig,
+    *,
+    renderer: str,
+    key: str,
+    name: str = "scene",
+    container=None,
+    label: str | None = None,
     prepared_manifest: dict[str, Any] | None = None,
 ) -> None:
     """A button saving the 3D view as an HTML file to open in a browser later.
@@ -1344,11 +1620,14 @@ def scene_download(
     def _data() -> bytes:
         figure = fig() if callable(fig) else fig
         if three:
-            return standalone_html(figure, title=name, prepared_manifest=prepared_manifest)
+            return standalone_html(
+                figure, title=name, prepared_manifest=prepared_manifest
+            )
         return plotly_html(figure, title=name)
 
     host.download_button(
-        label or f"⬇ Download 3D view ({'three.js' if three else 'Plotly'} HTML)",
+        label
+        or f"⬇ Download 3D view ({'three.js' if three else 'Plotly'} HTML)",
         data=_data,
         file_name=f"{stem}_{'threejs' if three else 'plotly'}.html",
         mime="text/html",

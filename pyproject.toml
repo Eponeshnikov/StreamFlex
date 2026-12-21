@@ -23,6 +23,7 @@ dependencies = [
     "psutil>=7.0.0",
     "pyyaml>=6.0",
     "sionna-rt>=2.0.1",
+    "sortedcontainers>=2.4.0",
     "starlette>=0.46,<2",
     "streamlit>=1.67",
     "toml>=0.10.2",
@@ -158,8 +159,15 @@ pythonpath = ["."]
 testpaths = ["tests", "pages/tests"]
 
 [tool.ty.environment]
-# CIR engine subprocesses import engine_common from their script directory.
-extra-paths = ["plugins/CIR-Generator/engines"]
+# Match the script paths used by pytest, plugin bootstraps and CIR engines.
+extra-paths = [
+    ".",
+    "tests",
+    "pages/tests",
+    "plugins/OptiReceiver",
+    "plugins/CIR-Generator",
+    "plugins/CIR-Generator/engines",
+]
 
 [tool.ruff]
 # pages/ and plugins/* are separate git repos without their own pyproject.toml,

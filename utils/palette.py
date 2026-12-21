@@ -28,7 +28,7 @@ SIONNA_PATH_COLORS = {
     "specular": "rgb(153,153,255)",
     "diffuse": "rgb(153,255,153)",
     "refraction": "rgb(255,153,153)",
-    "diffraction": "rgb(153,0,153)",
+    "diffraction": "rgb(232,130,236)",
 }
 
 

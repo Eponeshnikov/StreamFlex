@@ -3,7 +3,11 @@
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +24,11 @@ def solver_process_limit(size):
     """Zero selects the CPU capacity available to this process."""
     if size:
         return max(1, int(size))
-    count = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    count = (
+        len(os.sched_getaffinity(0))
+        if hasattr(os, "sched_getaffinity")
+        else os.cpu_count()
+    )
     return max(1, count or 1)
 
 
@@ -64,6 +72,10 @@ class VramSnapshot:
     processes: dict[int, int]
     device: str | None = None
 
+    @property
+    def headroom(self):
+        return max(512 * MiB, self.total * 3 // 100)
+
 
 def solver_vram_snapshot():
     """Measure the tracer's GPU without creating a CUDA context in the caller."""
@@ -73,15 +85,28 @@ def solver_vram_snapshot():
 
     def query(kind, fields):
         return subprocess.check_output(
-            ["nvidia-smi", f"--query-{kind}={fields}", "--format=csv,noheader,nounits"],
-            text=True, timeout=1, stderr=subprocess.DEVNULL,
+            [
+                "nvidia-smi",
+                f"--query-{kind}={fields}",
+                "--format=csv,noheader,nounits",
+            ],
+            text=True,
+            timeout=1,
+            stderr=subprocess.DEVNULL,
         ).splitlines()
 
     try:
-        cards = [row.split(", ") for row in query("gpu", "index,uuid,memory.free,memory.total")]
+        cards = [
+            row.split(", ")
+            for row in query("gpu", "index,uuid,memory.free,memory.total")
+        ]
         first = visible.split(",")[0] if visible else None
         if first is not None:
-            cards = [card for card in cards if first == card[0] or card[1].startswith(first)]
+            cards = [
+                card
+                for card in cards
+                if first == card[0] or card[1].startswith(first)
+            ]
         if len(cards) != 1:
             return None
         _, uuid, free, total = cards[0]
@@ -104,6 +129,96 @@ def solver_vram_snapshot():
         return VramSnapshot(int(free) * MiB, int(total) * MiB, families, uuid)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+@contextmanager
+def solver_worker_env(slots):
+    """Share GPU scheduling only among the children of one parallel solve.
+
+    Keep system and user CUDA configuration intact. A CPU host, a single
+    job, an existing MPS service, or an unsupported driver uses the usual
+    worker environment. The caller must release the pools before exit.
+    """
+    control = shutil.which("nvidia-cuda-mps-control")
+    if (
+        slots < 2
+        or not control
+        or not sys.platform.startswith("linux")
+        or os.geteuid() == 0
+        or os.environ.get("CUDA_VISIBLE_DEVICES") not in (None, "0")
+        or any(k.startswith("CUDA_MPS_") for k in os.environ)
+        or solver_vram_snapshot() is None
+    ):
+        yield None
+        return
+
+    import psutil
+
+    if any(
+        (p.info["name"] or "").startswith("nvidia-cuda-mps")
+        for p in psutil.process_iter(["name"])
+    ):
+        yield None
+        return
+
+    # Private, short Unix socket names. Do not change the compute mode or
+    # export settings to Streamlit, XGBoost, or unrelated CUDA processes.
+    with tempfile.TemporaryDirectory(prefix="sf-mps-") as directory:
+        settings = {
+            "CUDA_MPS_PIPE_DIRECTORY": directory,
+            "CUDA_MPS_LOG_DIRECTORY": directory,
+        }
+        env = {**os.environ, **settings}
+
+        def command(line):
+            return subprocess.run(
+                [control],
+                input=line + "\n",
+                text=True,
+                capture_output=True,
+                timeout=3,
+                check=True,
+                env=env,
+            ).stdout.strip()
+
+        daemon = None
+        ready = False
+        try:
+            try:
+                daemon = subprocess.Popen(
+                    [control, "-f"],
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                pid = Path(directory) / "nvidia-cuda-mps-control.pid"
+                until = time.monotonic() + 3
+                while (
+                    not pid.exists()
+                    and daemon.poll() is None
+                    and time.monotonic() < until
+                ):
+                    time.sleep(0.02)
+                if pid.exists() and daemon.poll() is None:
+                    command(f"start_server -uid {os.geteuid()}")
+                    server = command("get_server_list")
+                    ready = (
+                        server.isdecimal()
+                        and command(f"get_server_status {server}") == "ACTIVE"
+                    )
+            except (OSError, subprocess.SubprocessError):
+                # The driver utility may be installed on a machine without MPS support.
+                pass
+            yield settings if ready else None
+        finally:
+            if daemon is not None and daemon.poll() is None:
+                try:
+                    command("quit")
+                    daemon.wait(timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    daemon.kill()
+                    daemon.wait()
 
 
 class SolverVram:
@@ -156,7 +271,8 @@ class SolverVram:
     def read_reservations(self, leases):
         device = self.snapshot.device if self.snapshot else None
         self.foreign = [
-            job for owner, (gpu, jobs) in leases.items()
+            job
+            for owner, (gpu, jobs) in leases.items()
             if owner != self.owner and device is not None and gpu == device
             for job in jobs
         ]
@@ -164,10 +280,13 @@ class SolverVram:
     def publish(self, leases, inflight, slots):
         device = self.snapshot.device if self.snapshot else None
         if inflight and device is not None:
-            leases[self.owner] = (device, [
-                (self._pids(slots[slot]), self.demand(index))
-                for index, slot, _started in inflight.values()
-            ])
+            leases[self.owner] = (
+                device,
+                [
+                    (self._pids(slots[slot]), self.demand(index))
+                    for index, slot, _started in inflight.values()
+                ],
+            )
             self._has_reservations = True
         elif not inflight:
             leases.pop(self.owner, None)
@@ -205,7 +324,9 @@ class SolverVram:
     def resident(self, pool):
         if self.snapshot is None or pool is None:
             return 0
-        return sum(self.snapshot.processes.get(pid, 0) for pid in self._pids(pool))
+        return sum(
+            self.snapshot.processes.get(pid, 0) for pid in self._pids(pool)
+        )
 
     def sample(self, inflight, slots):
         self.snapshot = solver_vram_snapshot()
@@ -225,18 +346,25 @@ class SolverVram:
             for index, slot, _started in inflight.values()
         )
         reserved += sum(
-            max(0, budget - sum(self.snapshot.processes.get(pid, 0) for pid in pids))
+            max(
+                0,
+                budget
+                - sum(self.snapshot.processes.get(pid, 0) for pid in pids),
+            )
             for pids, budget in self.foreign
         )
-        return self.snapshot.free - max(512 * MiB, self.snapshot.total * 3 // 100) - reserved
+        return self.snapshot.free - self.snapshot.headroom - reserved
 
     def out_of_memory(self, index, pool, details, admitted_bytes):
         key, _ = self.profiles[index]
-        sizes = re.findall(r"(?:allocate|allocating)\s+(\d+)\s+bytes", details, re.IGNORECASE)
+        sizes = re.findall(
+            r"(?:allocate|allocating)\s+(\d+)\s+bytes", details, re.IGNORECASE
+        )
         requested = max(map(int, sizes), default=0)
         # Concurrent jobs admitted under the same estimate report the same
         # planning failure. Each one proposes a bound from its own admission.
         entry = self._entry(key)
         entry["floor"] = max(
-            entry["floor"], max(admitted_bytes, self.resident(pool) + requested) + 512 * MiB,
+            entry["floor"],
+            max(admitted_bytes, self.resident(pool) + requested) + 512 * MiB,
         )

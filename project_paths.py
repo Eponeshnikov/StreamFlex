@@ -8,6 +8,13 @@ from functools import lru_cache
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent
+SCENES_PATH = PROJECT / "sionna-scenes"
+ACQUISITION_SCENES = SCENES_PATH / "acquisitions"
+RAYS_PATH = PROJECT / "output_data/rays"
+CHANNEL_CACHE = PROJECT / ".cache/cir_generator"
+MEASURED_PLANS = PROJECT / "output_data/plugins/positions/acquisitions"
+ACQUISITION_INPUTS = PROJECT / "datasets/acquisitions"
+RESULTSAVER_PATH = Path("output_data/plugins/resultsaver")
 APP_LOCAL_DIR = PROJECT / "pages/local"
 APP_CONFIG_DIR = APP_LOCAL_DIR / "configs"
 DATA_DISK_MOUNT = Path("/mnt/data")
@@ -47,7 +54,9 @@ def _aliases() -> dict[Path, Path]:
 
 
 @lru_cache(maxsize=1)
-def _read_origin_records(files: tuple[Path, ...]) -> tuple[tuple[Path, str], ...]:
+def _read_origin_records(
+    files: tuple[Path, ...],
+) -> tuple[tuple[Path, str], ...]:
     origins = {}
     for path in files:
         try:
@@ -57,7 +66,9 @@ def _read_origin_records(files: tuple[Path, ...]) -> tuple[tuple[Path, str], ...
         if not isinstance(entry, dict):
             continue
         for root, name in entry.items():
-            if root not in {"project", "data_disk"} or not isinstance(name, str):
+            if root not in {"project", "data_disk"} or not isinstance(
+                name, str
+            ):
                 continue
             origin = Path(name)
             if origin.is_absolute() and origin != Path(origin.anchor):
@@ -65,7 +76,9 @@ def _read_origin_records(files: tuple[Path, ...]) -> tuple[tuple[Path, str], ...
     return tuple(sorted(origins.items(), key=lambda item: -len(item[0].parts)))
 
 
-_PROJECT_ASSETS = frozenset({"datasets", "output_data", "sionna-scenes", "snapshots"})
+_PROJECT_ASSETS = frozenset(
+    {"datasets", "output_data", "sionna-scenes", "snapshots"}
+)
 
 
 def rebase_saved_path(path: Path) -> Path:
@@ -90,10 +103,14 @@ def rebase_saved_path(path: Path) -> Path:
         if root == "project" and suffix.parts[0] == "configs":
             return config_path(suffix.relative_to("configs"))
         if root == "project" and (
-            suffix.parts[0] in _PROJECT_ASSETS or suffix.is_relative_to("pages/local/configs")
+            suffix.parts[0] in _PROJECT_ASSETS
+            or suffix.is_relative_to("pages/local/configs")
         ):
             return PROJECT / suffix
-        if root == "data_disk" and suffix.parts[0] in {"output_data", "archive"}:
+        if root == "data_disk" and suffix.parts[0] in {
+            "output_data",
+            "archive",
+        }:
             return data_disk / suffix
     return path
 
@@ -123,6 +140,21 @@ def resolve_project_path(
                 candidate = target / candidate.relative_to(ancestor)
                 break
             if ancestor == PROJECT:
+                # Archived studies can mix XML and meshes with results in a
+                # single folder. Only the geometry moved, preserving its tree.
+                output = PROJECT / "output_data"
+                if (
+                    candidate.suffix.lower() in {".xml", ".ply", ".obj"}
+                    and candidate.is_relative_to(output)
+                    and not candidate.exists()
+                ):
+                    archived = (
+                        SCENES_PATH
+                        / "_archive"
+                        / candidate.relative_to(output)
+                    )
+                    if archived.is_file():
+                        return archived
                 return candidate
     return candidate
 
@@ -132,7 +164,9 @@ def _storage_roots() -> tuple[Path, ...]:
     data_disk = secondary_data_root()
     if configured := os.environ.get("STREAMFLEX_STORAGE_ROOT"):
         storage = resolve_project_path(configured)
-        if DATA_DISK_MOUNT.is_mount() or not storage.is_relative_to(DATA_DISK_MOUNT):
+        if DATA_DISK_MOUNT.is_mount() or not storage.is_relative_to(
+            DATA_DISK_MOUNT
+        ):
             roots.append(storage)
     if data_disk.is_dir():
         roots.append(data_disk / "output_data")
@@ -156,15 +190,26 @@ def data_path_candidates(path: str | Path) -> tuple[Path, ...]:
     if not logical.is_relative_to(output):
         for root in storage_roots:
             if logical.is_relative_to(root):
-                relocated = resolve_project_path(output / logical.relative_to(root))
+                relocated = resolve_project_path(
+                    output / logical.relative_to(root)
+                )
                 if suffix := _peak_stage_suffix(relocated, output):
                     return (root / suffix,)
         return (canonical,)
-    relative = _peak_stage_suffix(canonical, output) or logical.relative_to(output)
-    return tuple(dict.fromkeys([canonical, *(root / relative for root in storage_roots)]))
+    relative = _peak_stage_suffix(canonical, output) or logical.relative_to(
+        output
+    )
+    return tuple(
+        dict.fromkeys(
+            [canonical, *(root / relative for root in storage_roots)]
+        )
+    )
 
 
 def resolve_data_path(path: str | Path) -> Path:
     """Find a saved artifact without interpreting relative paths from cwd."""
     candidates = data_path_candidates(path)
-    return next((candidate for candidate in candidates if candidate.exists()), candidates[0])
+    return next(
+        (candidate for candidate in candidates if candidate.exists()),
+        candidates[0],
+    )

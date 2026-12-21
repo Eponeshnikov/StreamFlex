@@ -2,6 +2,9 @@
 noise models, SNR sweeps and CFO — driven end-to-end from the real
 CodeGenerator→IQ→Pulse→CIR chain over the DataManager."""
 
+import os
+from pathlib import Path
+
 import numpy as np
 import pytest
 from testlib import (
@@ -18,6 +21,7 @@ from testlib import (
     to_complex,
 )
 
+from utils import storage
 from utils.config_display import format_config_summary
 
 CHAIN = ["gold", "iq", "pulse", "cir", "channel"]
@@ -30,7 +34,10 @@ DELAY_SAMPLES = 8
 def test_result_labels_identify_the_upstream_ray_tracer():
     cir = {
         "plugin_key": "cir_generator",
-        "parameters": {"model_type": "Sionna Ray Tracing", "rt_engine": "DiffeRT"},
+        "parameters": {
+            "model_type": "Sionna Ray Tracing",
+            "rt_engine": "DiffeRT",
+        },
     }
     channel = {
         "plugin_key": "signal_channelizer",
@@ -59,6 +66,37 @@ def _signal(entry):
     block = entry["results"]["signal"]
     assert block["save_file"] is False
     return to_complex(block["data"])
+
+
+def test_channel_workers_can_create_the_same_run_folder(monkeypatch, tmp_path):
+    """Another config wins mkdir after this worker checked the run path."""
+    monkeypatch.setitem(
+        storage.STORAGE_ROOTS, storage.DEFAULT_STORAGE_LABEL, str(tmp_path)
+    )
+    parent = tmp_path / "plugins" / "signal_channelizer"
+    mkdir = os.mkdir
+    raced = []
+
+    def competing_mkdir(path, *args, **kwargs):
+        if Path(path).parent == parent and not raced:
+            mkdir(path, *args, **kwargs)
+            raced.append(Path(path))
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "mkdir", competing_mkdir)
+    config = chan_ws()
+    config[CHAN]["enable_cache_save_file"] = [
+        "Save Results in File",
+        "Use np.memmap",
+    ]
+    at = _run_channel(config)
+    paths = shared_data(at)["signal_channelizer"][0]["results"]["signal"][
+        "data"
+    ]
+    assert len(raced) == 1
+    for part in ("re", "im"):
+        file = Path(paths[part])
+        assert file.parent == raced[0] and file.stat().st_size > 0
 
 
 def test_delay_and_sum_is_exact_two_ray_convolution():
@@ -142,10 +180,7 @@ def test_thermal_noise_model_records_variance():
     # and only B = fs makes kTB the noise power of a kT-per-Hz floor.
     assert params["sample_rate_hz"] == chain_sample_rate_hz()
     expected = (
-        1.380649e-23
-        * 290.0
-        * chain_sample_rate_hz()
-        * 10 ** (13.0 / 10.0)
+        1.380649e-23 * 290.0 * chain_sample_rate_hz() * 10 ** (13.0 / 10.0)
     )
     assert params["noise_variance_complex_baseband"] == pytest.approx(
         expected, rel=1e-3
