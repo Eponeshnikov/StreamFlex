@@ -137,6 +137,22 @@ def test_tdl_antenna_axes(rx_ant, tx_ant):
     assert a.shape[4] == tx_ant
 
 
+def test_tdl_local_seed_reproduces_the_same_channel():
+    module = _load_cir_plugin_module()
+    model = module.channel_models["TDL"]["class"]
+
+    def draw(seed):
+        channel = model(
+            model="A", delay_spread=100e-9, carrier_frequency=2.5e9, tdl_seed=seed
+        )
+        a, _ = channel(batch_size=3, num_time_steps=2, sampling_frequency=1000)
+        return a.detach().cpu().numpy()
+
+    reference = draw(42)
+    assert not np.array_equal(reference, draw(43))
+    np.testing.assert_array_equal(reference, draw(42))
+
+
 def test_tdl_delay_spread_scales_tau():
     short = _run_cir(cir_tdl_ws(delay_spread=50e-9, batch=1, steps=1))
     long = _run_cir(cir_tdl_ws(delay_spread=500e-9, batch=1, steps=1))
